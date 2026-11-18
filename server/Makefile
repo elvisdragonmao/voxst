@@ -7,13 +7,15 @@ LDLIBS += -lm
 
 CORE = protocol.c world.c
 HEADERS = protocol.h world.h
+SERVER = main.c store.c $(CORE)
+SERVER_HEADERS = store.h $(HEADERS)
 
 .PHONY: all check
 all: $(BUILD)/voxst-server
 
-$(BUILD)/voxst-server: main.c $(CORE) $(HEADERS)
+$(BUILD)/voxst-server: $(SERVER) $(SERVER_HEADERS)
 	mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(LDFLAGS) main.c $(CORE) $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(LDFLAGS) $(SERVER) $(LDLIBS) -o $@
 
 check: $(BUILD)/test-core $(BUILD)/voxst-server
 	$(BUILD)/test-core

@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "store.h"
 #include "world.h"
 
 #include <arpa/inet.h>
@@ -25,6 +26,7 @@ enum {
     ERROR_TIMEOUT_MS = 1000,
     READ_BUDGET = 16,
     DATAGRAM_BUDGET = 128,
+    SAVE_INTERVAL_MS = 1000,
 };
 
 typedef enum {
@@ -75,6 +77,7 @@ typedef struct {
 typedef struct {
     struct in_addr bind_address;
     uint16_t tcp_port, udp_port;
+    const char *world_path;
 } Options;
 
 static volatile sig_atomic_t stopping;
@@ -651,7 +654,7 @@ static bool parse_port(const char *text, uint16_t *port)
 
 static void usage(FILE *out, const char *exe)
 {
-    fprintf(out, "Usage: %s [--bind IPv4] [--tcp-port PORT] [--udp-port PORT]\n", exe);
+    fprintf(out, "Usage: %s [--bind IPv4] [--tcp-port PORT] [--udp-port PORT] [--world PATH]\n", exe);
 }
 
 static bool parse_options(int argc, char **argv, Options *options)
@@ -673,6 +676,10 @@ static bool parse_options(int argc, char **argv, Options *options)
             valid = parse_port(value, &options->tcp_port);
         else if (strcmp(option, "--udp-port") == 0)
             valid = parse_port(value, &options->udp_port);
+        else if (strcmp(option, "--world") == 0 && *value) {
+            options->world_path = value;
+            valid = true;
+        }
         if (!valid)
             return false;
     }
@@ -706,7 +713,27 @@ int main(int argc, char **argv)
     }
     for (size_t i = 0; i < CONNECTION_LIMIT; i++)
         server->connections[i].fd = -1;
-    vox_world_generate(&server->world);
+    int world_lock = -1;
+    VoxStoreStatus store = VOX_STORE_NEW;
+    if (options.world_path) {
+        world_lock = vox_store_lock(options.world_path);
+        if (world_lock == -1) {
+            perror("Lock world");
+            free(server);
+            return EXIT_FAILURE;
+        }
+
+        store = vox_store_load(options.world_path, &server->world);
+        if (store == VOX_STORE_ERROR) {
+            perror("Load world");
+            close(world_lock);
+            free(server);
+            return EXIT_FAILURE;
+        }
+    }
+    if (store == VOX_STORE_NEW)
+        vox_world_generate(&server->world);
+
     server->tcp = open_socket(options.bind_address, &options.tcp_port, SOCK_STREAM);
     server->udp = open_socket(options.bind_address, &options.udp_port, SOCK_DGRAM);
     if (server->tcp == -1 || server->udp == -1) {
@@ -715,6 +742,16 @@ int main(int argc, char **argv)
             close(server->tcp);
         if (server->udp != -1)
             close(server->udp);
+        if (world_lock != -1)
+            close(world_lock);
+        free(server);
+        return EXIT_FAILURE;
+    }
+    if (options.world_path && store == VOX_STORE_NEW && !vox_store_save(options.world_path, &server->world)) {
+        perror("Create world");
+        close(server->tcp);
+        close(server->udp);
+        close(world_lock);
         free(server);
         return EXIT_FAILURE;
     }
@@ -725,6 +762,8 @@ int main(int argc, char **argv)
 
     bool healthy = true;
     uint64_t next_tick = now_ms() + TICK_MS;
+    uint64_t next_save = now_ms() + SAVE_INTERVAL_MS;
+    uint64_t saved_revision = server->world.revision;
     while (!stopping && healthy) {
         uint64_t now = now_ms();
         if (now >= next_tick) {
@@ -734,7 +773,23 @@ int main(int argc, char **argv)
             if (now >= next_tick + 4 * TICK_MS)
                 next_tick = now + TICK_MS;
         }
+        if (options.world_path && now >= next_save && saved_revision != server->world.revision) {
+            if (vox_store_save(options.world_path, &server->world))
+                saved_revision = server->world.revision;
+            else
+                perror("Save world");
+            now = now_ms();
+            next_save = now + SAVE_INTERVAL_MS;
+        }
         healthy = poll_connections(server, next_tick, now);
+    }
+
+    if (world_lock != -1) {
+        if (saved_revision != server->world.revision && !vox_store_save(options.world_path, &server->world)) {
+            perror("Save world on shutdown");
+            healthy = false;
+        }
+        close(world_lock);
     }
 
     for (size_t i = 0; i < CONNECTION_LIMIT; i++)

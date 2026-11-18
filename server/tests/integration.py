@@ -3,6 +3,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -97,11 +98,10 @@ def launch_server(binary, *options):
             raise AssertionError(f"Server exited with {process.returncode}: {errors.strip()}")
 
 
-class ServerTests(unittest.TestCase):
+class PeerTests(unittest.TestCase):
     def setUp(self):
         self.resources = ExitStack()
         self.addCleanup(self.resources.close)
-        self.address, self.udp_port = self.resources.enter_context(launch_server(BINARY))
 
     def connect(self):
         connection = socket.create_connection(self.address, timeout=3)
@@ -129,6 +129,11 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(kind, 4)
         self.assertIn(player_id, [row[0] for row in player_state(state)[2]])
         return connection, player_id, token, world
+
+class ServerTests(PeerTests):
+    def setUp(self):
+        super().setUp()
+        self.address, self.udp_port = self.resources.enter_context(launch_server(BINARY))
 
     def test_fragmented_join_and_multiple_chat_frames(self):
         alice, alice_id, _, world = self.join("甲", split=True)
@@ -207,6 +212,55 @@ class ServerTests(unittest.TestCase):
                 payload = until_message(connection, 0x7F)
                 self.assertEqual(struct.unpack_from(">H", payload)[0], error)
                 self.assertEqual(connection.recv(1), b"")
+
+
+class StoreTests(PeerTests):
+    def setUp(self):
+        super().setUp()
+        directory = self.resources.enter_context(tempfile.TemporaryDirectory())
+        self.path = Path(directory) / "world.vox"
+
+    def test_saves_by_revision_and_reopens_with_the_last_edit(self):
+        target = (0, 3, 1)
+        with launch_server(BINARY, "--world", str(self.path)) as (self.address, self.udp_port):
+            self.assertEqual(self.path.read_bytes()[:14], b"VOXW" + struct.pack(">HQ", 1, 0))
+            alice, _, _, _ = self.join("Alice")
+            alice.sendall(edit(1, 1, target, 1))
+            self.assertEqual(struct.unpack(">IBQ", until_message(alice, 7)), (1, 0, 1))
+
+            finish = time.monotonic() + 2
+            while struct.unpack_from(">Q", self.path.read_bytes(), 6)[0] != 1:
+                self.assertLess(time.monotonic(), finish, "Periodic save did not write revision 1")
+                time.sleep(0.02)
+
+            second = subprocess.run(
+                [BINARY, "--world", str(self.path), "--tcp-port", "0", "--udp-port", "0"],
+                capture_output=True, text=True, timeout=3,
+            )
+            self.assertNotEqual(second.returncode, 0)
+            self.assertIn("Lock world", second.stderr)
+
+            alice.sendall(edit(2, 2, (0, 3, 1), 0))
+            self.assertEqual(struct.unpack(">IBQ", until_message(alice, 7)), (2, 0, 2))
+            alice.close()
+
+        with launch_server(BINARY, "--world", str(self.path)) as (self.address, self.udp_port):
+            connection, _, _, world = self.join("Alice")
+            self.assertEqual(struct.unpack_from(">Q", world)[0], 2)
+            self.assertEqual(world[block_offset(*target)], 0)
+            self.assertEqual(world[block_offset(0, 3, 0)], 3)
+            connection.close()
+
+    def test_rejects_corrupt_world_without_overwriting_it(self):
+        previous = b"unrecognized file contents"
+        self.path.write_bytes(previous)
+        failed = subprocess.run(
+            [BINARY, "--world", str(self.path), "--tcp-port", "0", "--udp-port", "0"],
+            capture_output=True, text=True, timeout=3,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Load world", failed.stderr)
+        self.assertEqual(self.path.read_bytes(), previous)
 
 
 if __name__ == "__main__":

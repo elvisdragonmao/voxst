@@ -81,7 +81,7 @@ WORLD_SNAPSHOT 的 payload 固定為 131,080 bytes。方塊序列按 X 最快、
 
 ## 地圖生成與儲存
 
-先由 C 建立固定地圖，讓連線、編輯及重連可獨立驗收。存檔可儲存格式版本、`world_rev` 及完整方塊格，於 server 啟動時載入。課程若允許 Lua，C 程式可以在建立新地圖時呼叫腳本的 `generate(seed)`，並提供校驗座標與方塊 ID 的 `set_block(x, y, z, block_id)`。以 seed 與生成器版本重建起始地形，已編輯的地圖由存檔恢復。 [Lua C API](https://www.lua.org/manual/5.4/manual.html#4)
+先由 C 建立固定地圖，讓連線、編輯及重連可獨立驗收。以 `--world PATH` 啟用存檔，格式為 `VOXW`（4 B）、格式版本 `u16`（1）、`world_rev:u64` 與完整方塊格。啟動時載入，執行中定期保存，正常結束時補寫。課程若允許 Lua，C 程式可以在建立新地圖時呼叫腳本的 `generate(seed)`，並提供校驗座標與方塊 ID 的 `set_block(x, y, z, block_id)`。以 seed 與生成器版本重建起始地形，已編輯的地圖由存檔恢復。 [Lua C API](https://www.lua.org/manual/5.4/manual.html#4)
 
 ## 封包範例
 
