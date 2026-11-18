@@ -1,0 +1,11 @@
+[package]
+name = "voxst"
+version = "0.1.0"
+edition = "2024"
+default-run = "voxst"
+
+[dependencies]
+glam = "0.30.3"
+image = "0.25.9"
+indexmap = "2.14.2"
+termion = "4.0.5"
