@@ -188,7 +188,7 @@ style: |
 
 <div class="label">已完成 v1 · 依課程要求使用 C</div>
 <div class="block">
-<h3>權威世界</h3>
+<h3>伺服器端世界狀態（SSOT）</h3>
 <p>伺服器維護世界和玩家狀態，統一判定移動、碰撞和方塊編輯，再同步給各端。</p>
 </div>
 <div class="block">
