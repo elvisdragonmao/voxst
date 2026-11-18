@@ -19,6 +19,27 @@ impl Aabb {
         }
     }
 
+    pub(crate) fn interval(&self, ray: Ray, mut range: (f64, f64)) -> Option<(f64, f64)> {
+        for axis in 0..3 {
+            let direction = ray.dir()[axis];
+            let origin = ray.orig()[axis];
+            if direction.abs() < 1e-12 {
+                if origin < self.a[axis] || origin > self.b[axis] {
+                    return None;
+                }
+                continue;
+            }
+            let a = (self.a[axis] - origin) / direction;
+            let b = (self.b[axis] - origin) / direction;
+            range.0 = range.0.max(a.min(b));
+            range.1 = range.1.min(a.max(b));
+            if range.1 <= range.0 {
+                return None;
+            }
+        }
+        Some(range)
+    }
+
     pub fn intersect(&self, ray: Ray, mut range: (f64, f64)) -> Option<Attributes> {
         for i in 0..3 {
             let invdir = 1.0 / ray.dir()[i];

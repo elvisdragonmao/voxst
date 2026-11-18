@@ -52,7 +52,7 @@ impl Framebuffer {
         self.pixels[idx].bg_color = color;
     }
 
-    pub fn present(&self, stdout: &mut impl Write) -> io::Result<()> {
+    pub fn present(&self, stdout: &mut (impl Write + ?Sized)) -> io::Result<()> {
         write!(stdout, "{}", cursor::Goto(1, 1))?;
 
         for (y, line) in self.pixels.chunks_exact(self.width).enumerate() {

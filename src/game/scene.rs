@@ -63,6 +63,24 @@ impl Scene {
         Self { blocks, aabb }
     }
 
+    pub(crate) fn empty() -> Self {
+        Self {
+            blocks: IndexMap::new(),
+            aabb: Aabb::new(DVec3::ZERO, DVec3::ZERO),
+        }
+    }
+
+    pub(crate) fn set(&mut self, block: Block) {
+        self.blocks.insert(block.pos(), block.idx());
+        self.aabb = self.aabb.union(&block.aabb());
+    }
+
+    pub(crate) fn block_at(&self, position: IVec3) -> Option<Block> {
+        self.blocks
+            .get(&position)
+            .map(|&idx| Block::new(idx, position))
+    }
+
     pub fn aabb(&self) -> Aabb {
         self.aabb.clone()
     }
