@@ -129,7 +129,7 @@ style: |
 </div>
 
 <div class="lines">
-<div><strong>目前進度</strong><span>Rust client 可單機運行，已完成畫面渲染、移動碰撞和方塊編輯。</span></div>
+<div><strong>目前進度</strong><span>Rust client 可單機運行。C server 已通過雙連線測試，遊戲端多人功能待串接。</span></div>
 <div><strong>多人目標</strong><span>讓多位玩家進入同一個世界，即時看到彼此的操作並用聊天室協作。</span></div>
 </div>
 
@@ -160,7 +160,7 @@ style: |
 
 <div class="key-legend"><span><i></i>現行操作，英文字母用小寫</span><span class="planned"><i></i>預定按鍵</span></div>
 
-<div class="note">待實作功能　多人連線、聊天室、放置與破壞音效</div>
+<div class="note">遊戲端待串接　多人連線、聊天室　｜　待實作　放置與破壞音效</div>
 
 ---
 
@@ -186,14 +186,14 @@ style: |
 
 ## C Server
 
-<div class="label">規劃中 · 依課程要求使用 C</div>
+<div class="label">已完成 v1 · 依課程要求使用 C</div>
 <div class="block">
 <h3>權威世界</h3>
 <p>伺服器維護世界和玩家狀態，統一判定移動、碰撞和方塊編輯，再同步給各端。</p>
 </div>
 <div class="block">
 <h3>地圖生成與保存</h3>
-<p>先由 C 提供固定地圖。待評估透過 Lua 腳本自訂地形，以及保存世界格與版本號。</p>
+<p>提供固定地圖，保存世界格與版本號。Lua 自訂地形為選用功能，依課程規定啟用。</p>
 </div>
 
 </div>
