@@ -263,6 +263,67 @@ class StoreTests(PeerTests):
         self.assertEqual(self.path.read_bytes(), previous)
 
 
+class LuaTests(PeerTests):
+    def setUp(self):
+        if not RUN_LUA:
+            self.skipTest("optional Lua build")
+        super().setUp()
+        directory = self.resources.enter_context(tempfile.TemporaryDirectory())
+        self.directory = Path(directory)
+        self.script = self.directory / "generator.lua"
+
+    def test_regenerates_from_seed_and_reuses_existing_world(self):
+        self.script.write_text(
+            "function generate(seed)\n"
+            "    set_block(seed % 16, 1, -2, PLANKS)\n"
+            "    set_block(0, 0, 0, math.random(1, 4))\n"
+            "end\n"
+        )
+        save = self.directory / "world.vox"
+        with launch_server(BINARY, "--lua", str(self.script), "--seed", "7", "--world", str(save)) as ports:
+            self.address, self.udp_port = ports
+            connection, _, _, first = self.join("Viewer")
+            self.assertEqual(first[block_offset(7, 1, -2)], 4)
+            self.assertEqual(first[block_offset(8, 1, -2)], 0)
+            self.assertNotEqual(first[block_offset(0, 0, 0)], 0)
+            connection.close()
+
+        with launch_server(BINARY, "--lua", str(self.script), "--seed", "7") as ports:
+            self.address, self.udp_port = ports
+            connection, _, _, regenerated = self.join("Viewer")
+            self.assertEqual(first, regenerated)
+            connection.close()
+
+        self.script.unlink()
+        with launch_server(BINARY, "--lua", str(self.script), "--seed", "8", "--world", str(save)) as ports:
+            self.address, self.udp_port = ports
+            connection, _, _, loaded = self.join("Viewer")
+            self.assertEqual(first, loaded)
+            connection.close()
+
+    def test_fails_invalid_and_nonterminating_scripts_without_saving(self):
+        errors = (
+            ("function generate(seed) set_block(1000, 0, 0, 1) end", "invalid coordinate"),
+            ("function generate(seed) while true do end end", "instruction limit"),
+            ("number = 42", "must define generate(seed)"),
+        )
+        save = self.directory / "world.vox"
+        for source, expected_error in errors:
+            with self.subTest(error=expected_error):
+                self.script.write_text(source)
+                failed = subprocess.run(
+                    [BINARY, "--lua", str(self.script), "--world", str(save),
+                     "--tcp-port", "0", "--udp-port", "0"],
+                    capture_output=True, text=True, timeout=3,
+                )
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(expected_error, failed.stderr)
+                self.assertFalse(save.exists())
+
+
 if __name__ == "__main__":
     BINARY = str(Path(sys.argv.pop(1)).resolve())
+    RUN_LUA = "--lua-tests" in sys.argv
+    if RUN_LUA:
+        sys.argv.remove("--lua-tests")
     unittest.main()

@@ -2,6 +2,10 @@
 #include "store.h"
 #include "world.h"
 
+#ifdef VOX_WITH_LUA
+#include "generator.h"
+#endif
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -77,7 +81,8 @@ typedef struct {
 typedef struct {
     struct in_addr bind_address;
     uint16_t tcp_port, udp_port;
-    const char *world_path;
+    const char *world_path, *lua_path;
+    int64_t seed;
 } Options;
 
 static volatile sig_atomic_t stopping;
@@ -652,9 +657,37 @@ static bool parse_port(const char *text, uint16_t *port)
     return true;
 }
 
+static bool parse_seed(const char *text, int64_t *seed)
+{
+    char *end;
+    if (*text < '0' || *text > '9')
+        return false;
+    errno = 0;
+    unsigned long long value = strtoull(text, &end, 10);
+    if (errno || *end || value > INT64_MAX)
+        return false;
+    *seed = (int64_t)value;
+    return true;
+}
+
+static bool generate_world(VoxWorld *world, const Options *options)
+{
+#ifdef VOX_WITH_LUA
+    if (options->lua_path)
+        return vox_generate_lua(world, options->lua_path, options->seed);
+#else
+    (void)options;
+#endif
+    vox_world_generate(world);
+    return true;
+}
+
 static void usage(FILE *out, const char *exe)
 {
     fprintf(out, "Usage: %s [--bind IPv4] [--tcp-port PORT] [--udp-port PORT] [--world PATH]\n", exe);
+#ifdef VOX_WITH_LUA
+    fputs("       [--lua SCRIPT [--seed INTEGER]]\n", out);
+#endif
 }
 
 static bool parse_options(int argc, char **argv, Options *options)
@@ -665,6 +698,7 @@ static bool parse_options(int argc, char **argv, Options *options)
 
     inet_pton(AF_INET, "127.0.0.1", &options->bind_address);
 
+    bool seed_given = false;
     for (int i = 1; i < argc; i += 2) {
         if (i + 1 == argc)
             return false;
@@ -679,11 +713,17 @@ static bool parse_options(int argc, char **argv, Options *options)
         else if (strcmp(option, "--world") == 0 && *value) {
             options->world_path = value;
             valid = true;
+        } else if (strcmp(option, "--lua") == 0 && *value) {
+            options->lua_path = value;
+            valid = true;
+        } else if (strcmp(option, "--seed") == 0) {
+            valid = parse_seed(value, &options->seed);
+            seed_given = true;
         }
         if (!valid)
             return false;
     }
-    return true;
+    return !seed_given || options->lua_path;
 }
 
 int main(int argc, char **argv)
@@ -697,6 +737,13 @@ int main(int argc, char **argv)
         usage(stderr, argv[0]);
         return EXIT_FAILURE;
     }
+
+#ifndef VOX_WITH_LUA
+    if (options.lua_path) {
+        fputs("Lua support requires the voxst-server-lua build\n", stderr);
+        return EXIT_FAILURE;
+    }
+#endif
 
     struct sigaction action = {.sa_handler = stop};
     sigemptyset(&action.sa_mask);
@@ -731,8 +778,12 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
     }
-    if (store == VOX_STORE_NEW)
-        vox_world_generate(&server->world);
+    if (store == VOX_STORE_NEW && !generate_world(&server->world, &options)) {
+        if (world_lock != -1)
+            close(world_lock);
+        free(server);
+        return EXIT_FAILURE;
+    }
 
     server->tcp = open_socket(options.bind_address, &options.tcp_port, SOCK_STREAM);
     server->udp = open_socket(options.bind_address, &options.udp_port, SOCK_DGRAM);
