@@ -81,15 +81,22 @@ style: |
   .block p { margin-top: 5px; }
   .block + .block { padding-top: 17px; border-top: 1px solid var(--line); }
   .compact { font-size: 21px; }
-  .flow { margin-top: 26px; }
-  .flow > div { display: grid; grid-template-columns: 190px 1fr; gap: 22px; padding: 13px 0; border-top: 1px solid var(--line); }
-  .flow h2 { font-size: 22px; }
-  .flow p { margin: 0; font-size: 20px; }
-  .flow p + p { margin-top: 4px; color: var(--muted); }
+  .sequence { margin-top: 20px; }
+  .seq-heading, .seq-group { display: grid; grid-template-columns: 152px 1fr; gap: 36px; }
+  .seq-heading { padding-bottom: 7px; font-size: 20px; font-weight: 650; }
+  .seq-heading > div { display: flex; justify-content: space-between; padding: 0 5px; }
+  .seq-group { border-top: 1px solid var(--line); }
+  .seq-group h2 { font-size: 20px; padding-top: 13px; }
+  .lifelines { border-inline: 1px solid #ae9cc7; padding: 4px 0 9px; }
+  .message { position: relative; margin: 0; padding: 3px 17px 2px; text-align: center; font-size: 18px; line-height: 1.3; }
+  .message::after { content: ""; display: block; border-bottom: 1px solid #8068a2; margin: 4px -17px 0; }
+  .message::before { content: ""; position: absolute; right: 0; bottom: -1px; border-block: 4px solid transparent; border-left: 8px solid #8068a2; }
+  .message.in::before { right: auto; left: 0; border-left: none; border-right: 8px solid #8068a2; }
+  .message.udp::after { border-bottom-style: dashed; }
+  .seq-note { font-size: 17px; margin: 12px 0 0; color: var(--muted); }
   .allocation { margin-top: 14px; }
   .allocation > div { display: grid; grid-template-columns: 100px 1fr; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
   .allocation strong { color: var(--violet); }
-  .code-line { margin-top: 15px; font-size: 18px; color: var(--muted); }
 
 ---
 
@@ -200,13 +207,26 @@ style: |
 
 # 運作與訊息流程
 
-<div class="note">多人連線協定 v1 · 待實作</div>
-<div class="flow">
-<div><h2>加入世界 · TCP</h2><div><p>Client → Server　HELLO（版本、名稱）</p><p>Server → Client　WELCOME（session token）→ 完整地圖與初始玩家狀態</p></div></div>
-<div><h2>移動 · UDP → TCP</h2><div><p>Client → Server　移動與視角，附序號。舊序號丟棄，遺失由下一包更新。</p><p>Server 以 20 Hz 套用輸入，每 100 ms 經 TCP 回傳權威玩家狀態。</p></div></div>
-<div><h2>方塊編輯 · TCP</h2><div><p>Client → Server　放置或破壞請求。Server 重做射線檢查。</p><p>Server → 全體　成功後廣播座標、方塊 ID 與新版本號。重連時取得完整快照。</p></div></div>
-<div><h2>聊天 · TCP</h2><div><p>Client → Server　UTF-8 文字。Server 附上發話者資訊後廣播。</p></div></div>
+<div class="sequence">
+<div class="seq-heading"><span></span><div><span>Rust Client</span><span>C Server</span></div></div>
+<div class="seq-group"><h2>加入世界</h2><div class="lifelines">
+<div class="message">TCP · HELLO（版本、名稱）</div>
+<div class="message in">TCP · WELCOME（session token）→ 世界快照與初始玩家狀態</div>
+</div></div>
+<div class="seq-group"><h2>玩家移動</h2><div class="lifelines">
+<div class="message udp">UDP · INPUT（序號、移動遮罩、視角）</div>
+<div class="message in">TCP · PLAYER_STATE（權威位置、已處理的序號）</div>
+</div></div>
+<div class="seq-group"><h2>方塊編輯</h2><div class="lifelines">
+<div class="message">TCP · EDIT_REQUEST（放置或破壞）→ Server 重做射線檢查</div>
+<div class="message in">TCP · BLOCK_DELTA（成功時廣播座標、方塊 ID 與新版本）→ EDIT_RESULT</div>
+</div></div>
+<div class="seq-group"><h2>聊天室</h2><div class="lifelines">
+<div class="message">TCP · CHAT_SEND（UTF-8 文字）</div>
+<div class="message in">TCP · CHAT_BROADCAST（發話者與訊息）</div>
+</div></div>
 </div>
+<p class="seq-note">Server 以 20 Hz 套用輸入，每 100 ms 回傳玩家狀態。重連時重新取得世界快照。</p>
 
 <pre class="wire"><code>TCP   payload 長度 4 B ｜訊息類型 1 B ｜ payload
 UDP   版本 1 B ｜類型 1 B ｜token 16 B ｜序號 4 B ｜移動 1 B ｜視角 4 B</code></pre>
