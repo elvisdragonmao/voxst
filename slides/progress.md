@@ -97,6 +97,9 @@ style: |
   .allocation { margin-top: 14px; }
   .allocation > div { display: grid; grid-template-columns: 100px 1fr; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
   .allocation strong { color: var(--violet); }
+  .concurrency { margin-top: 24px; padding-top: 16px; border-top: 2px solid var(--line); }
+  .concurrency p { margin-top: 6px; font-size: 20px; }
+  .concurrency strong { color: var(--violet); }
 
 ---
 
@@ -129,8 +132,8 @@ style: |
 </div>
 
 <div class="lines">
-<div><strong>目前進度</strong><span>Rust client 可單機運行。C server 已通過雙連線測試，遊戲端多人功能待串接。</span></div>
-<div><strong>多人目標</strong><span>讓多位玩家進入同一個世界，即時看到彼此的操作並用聊天室協作。</span></div>
+<div><strong>目前進度</strong><span>Rust client 支援單機與多人。已用兩個終端實測同步移動、方塊編輯和聊天。</span></div>
+<div><strong>多人模式</strong><span>玩家共用伺服器的世界，重連後會重新取得最新地圖。</span></div>
 </div>
 
 ---
@@ -139,16 +142,16 @@ style: |
 
 <div class="keyboard">
 <div class="keyrow">
-<div class="key plan s6"><b>Esc</b><small>取消聊天</small></div>
+<div class="key live s6"><b>Esc</b><small>取消聊天</small></div>
 </div>
 <div class="keyrow">
 <div class="key"><b>&#96;</b></div><div class="key"><b>1</b></div><div class="key"><b>2</b></div><div class="key"><b>3</b></div><div class="key"><b>4</b></div><div class="key"><b>5</b></div><div class="key"><b>6</b></div><div class="key"><b>7</b></div><div class="key"><b>8</b></div><div class="key"><b>9</b></div><div class="key"><b>0</b></div><div class="key live"><b>-</b><small>上一材質</small></div><div class="key live"><b>=</b><small>下一材質</small></div><div class="key s8"><b>Backspace</b></div>
 </div>
 <div class="keyrow">
-<div class="key s6"><b>Tab</b></div><div class="key live"><b>Q</b><small>離開</small></div><div class="key live"><b>W</b><small>前進</small></div><div class="key"><b>E</b></div><div class="key"><b>R</b></div><div class="key plan"><b>T</b><small>開啟聊天</small></div><div class="key"><b>Y</b></div><div class="key"><b>U</b></div><div class="key"><b>I</b></div><div class="key"><b>O</b></div><div class="key plan"><b>P</b><small>連線選單</small></div><div class="key"><b>[</b></div><div class="key"><b>]</b></div><div class="key s6"><b>\</b></div>
+<div class="key s6"><b>Tab</b></div><div class="key live"><b>Q</b><small>離開</small></div><div class="key live"><b>W</b><small>前進</small></div><div class="key"><b>E</b></div><div class="key"><b>R</b></div><div class="key live"><b>T</b><small>開啟聊天</small></div><div class="key"><b>Y</b></div><div class="key"><b>U</b></div><div class="key"><b>I</b></div><div class="key"><b>O</b></div><div class="key live"><b>P</b><small>重新連線</small></div><div class="key"><b>[</b></div><div class="key"><b>]</b></div><div class="key s6"><b>\</b></div>
 </div>
 <div class="keyrow">
-<div class="key s7"><b>Caps</b></div><div class="key live"><b>A</b><small>左移</small></div><div class="key live"><b>S</b><small>後退</small></div><div class="key live"><b>D</b><small>右移</small></div><div class="key"><b>F</b></div><div class="key"><b>G</b></div><div class="key live"><b>H</b><small>左看</small></div><div class="key live"><b>J</b><small>下看</small></div><div class="key live"><b>K</b><small>上看</small></div><div class="key live"><b>L</b><small>右看</small></div><div class="key"><b>;</b></div><div class="key live"><b>'</b><small>下降</small></div><div class="key plan s9"><b>Enter</b><small>送出聊天</small></div>
+<div class="key s7"><b>Caps</b></div><div class="key live"><b>A</b><small>左移</small></div><div class="key live"><b>S</b><small>後退</small></div><div class="key live"><b>D</b><small>右移</small></div><div class="key"><b>F</b></div><div class="key"><b>G</b></div><div class="key live"><b>H</b><small>左看</small></div><div class="key live"><b>J</b><small>下看</small></div><div class="key live"><b>K</b><small>上看</small></div><div class="key live"><b>L</b><small>右看</small></div><div class="key"><b>;</b></div><div class="key live"><b>'</b><small>下降</small></div><div class="key live s9"><b>Enter</b><small>送出聊天</small></div>
 </div>
 <div class="keyrow">
 <div class="key s9"><b>Shift</b></div><div class="key"><b>Z</b></div><div class="key live"><b>X</b><small>破壞方塊</small></div><div class="key live"><b>C</b><small>放置方塊</small></div><div class="key"><b>V</b></div><div class="key"><b>B</b></div><div class="key"><b>N</b></div><div class="key plan"><b>M</b><small>音效靜音</small></div><div class="key"><b>,</b></div><div class="key"><b>.</b></div><div class="key"><b>/</b></div><div class="key s11"><b>Shift</b></div>
@@ -160,7 +163,7 @@ style: |
 
 <div class="key-legend"><span><i></i>現行操作，英文字母用小寫</span><span class="planned"><i></i>預定按鍵</span></div>
 
-<div class="note">遊戲端待串接　多人連線、聊天室　｜　待實作　放置與破壞音效</div>
+<div class="note">連線模式提供聊天與重新連線。方塊放置與破壞音效待實作。</div>
 
 ---
 
@@ -174,11 +177,11 @@ style: |
 <div class="label">已完成</div>
 <div class="block">
 <h3>終端渲染</h3>
-<p>CPU 為每個字元格發射一條相機射線，以 AABB 找到最近方塊，取樣材質並輸出 ANSI 字元與色彩。</p>
+<p>CPU 為每個字元格投射射線。連線版沿格線走訪，找到首個方塊後取樣材質，再輸出 ANSI 字元與色彩。</p>
 </div>
 <div class="block">
 <h3>遊戲邏輯</h3>
-<p>以移動後的格座標判斷碰撞。準星射線找出 5 格內的命中面，沿面法向量放置方塊。</p>
+<p>準星射線找出 5 格內的命中面。多人模式由伺服器確認位置與方塊操作，Client 套用回傳狀態。</p>
 </div>
 
 </div>
@@ -258,7 +261,7 @@ https://www.rfc-editor.org/rfc/rfc8085
 
 <div class="block">
 <h3>世界占滿視野時，繪製變慢</h3>
-<p>每條命中世界的射線仍需檢查多個方塊。已用世界 AABB 排除落空射線，下階段實作 CPU 多執行緒。</p>
+<p>單機初版逐塊求交。連線版沿射線走訪方塊格，後續規劃將畫面按列交給 CPU 執行緒。</p>
 </div>
 <div class="block">
 <h3>方塊資料要同時支援查詢和遍歷</h3>
@@ -266,4 +269,10 @@ https://www.rfc-editor.org/rfc/rfc8085
 </div>
 
 </div>
+</div>
+
+<div class="concurrency">
+<h2>伺服器多執行緒與請求同步</h2>
+<p><strong>目前</strong>　非阻塞 poll 接收多條連線。每 50 ms 先套用最新移動，再依收件順序用最新世界重驗方塊操作。</p>
+<p><strong>規劃</strong>　I/O 透過加鎖的有界佇列交接請求。模擬執行緒獨自寫入世界與版本，再由 I/O 廣播快照或差分。</p>
 </div>
