@@ -1,10 +1,12 @@
 # Voxst
 
-Voxst 是在終端機裡玩的多人 3D 方塊遊戲。你可以在 Lua 生成的世界裡飛行、放置和拆除方塊，或和其他玩家一起建造、聊天。客戶端和伺服器都用 Rust 編寫。
+**English** · [繁體中文](README.zh-TW.md) · [Final project report (Chinese)](REPORT.md)
 
-## 快速開始
+Voxst is a multiplayer voxel sandbox that runs in a terminal. Fly through Lua-generated landscapes, place and remove blocks, and chat while building with other players. The Rust client renders the world as colored text.
 
-準備好 Git、[Rust stable 與 Cargo](https://rustup.rs/)、C 編譯器和互動式終端機。macOS 可用 `xcode-select --install` 安裝編譯工具。專案會自行編譯 Lua 5.4，不需要另外安裝 Lua。
+## Quick start
+
+Use an interactive terminal, stable [Rust and Cargo](https://rustup.rs/), Git, and a C compiler. On macOS, run `xcode-select --install` if you need the command-line tools. Cargo builds the bundled Lua 5.4 runtime.
 
 ```sh
 git clone https://github.com/elvisdragonmao/voxst.git
@@ -12,117 +14,117 @@ cd voxst
 cargo run --release
 ```
 
-已經建置過的話，在專案根目錄直接執行一行就能開啟主選單。
+After the first build, start the game directly.
 
 ```sh
 ./target/release/voxst
 ```
 
-遊戲把材質、五種地形與本機伺服器都打包在 `voxst`。可以只帶這個執行檔到同平台、同架構的電腦，在有寫入權限的目錄執行 `./voxst`。存檔與玩家設定保存在**啟動時的工作目錄**下的 `world/saves/`。要沿用舊進度，請固定從同一個目錄啟動。
+The executable includes the local server, textures, and five terrain templates. You can copy it to another computer with a compatible OS and CPU architecture. Run it from a writable directory. **Saves and preferences live under `world/saves/` in the current working directory.** Start from the same directory to keep using the same saves.
 
-## 主選單
+## Main menu
 
-用 ↑ ↓ 選擇，Enter 確認，Esc 返回。調整終端機視窗大小時，選單與遊戲會自動重排。
+Use ↑ and ↓ to select, Enter to confirm, and Esc to go back. The game and menus resize with the terminal.
 
-| 選項 | 功能 |
+| Menu | Action |
 | --- | --- |
-| Local worlds | 選擇現有存檔或按 N 建立新世界，使用獨立的本機連接埠 |
-| Multiplayer | 輸入 IPv4，例如 `192.168.1.20` 或 `192.168.1.20:46000` |
-| Player | 直接輸入名字取代舊名，← → 選擇顏色，Enter 儲存 |
-| Controls | 查看按鍵，畫面較小時可上下捲動 |
-| Quit | 離開程式 |
+| Local worlds | Open a save or press N to create one on a private local port. |
+| Multiplayer | Enter an IPv4 address such as `192.168.1.20` or `192.168.1.20:46000`. |
+| Player | Type a new name, use ← and → to choose a color, then press Enter to save. |
+| Controls | Review the key bindings. Scroll with ↑ and ↓ on small screens. |
+| Quit | Exit Voxst. |
 
-角色高兩格。選 Auto 會優先分配尚未使用的顏色，玩家離開後可重用。八色都有人使用時優先分配人數最少的顏色。也可手動選擇同色。姓名與偏好儲存在 `world/saves/.profile`。多人遊戲要同步改名、配色，請使用新版伺服器。
+Players are two blocks tall. Auto picks an unused color or the least-used of eight colors when all are taken. Manual selections can overlap. The game remembers your name and color in `world/saves/.profile`. Use the current server for live profile updates.
 
-## 操作
+## Controls
 
-| 按鍵 | 功能 |
+| Key | Action |
 | --- | --- |
-| W / A / S / D | 前進、左移、後退、右移 |
-| 空白鍵 / 單引號 `'` | 上升、下降 |
-| H / L | 向左、向右看 |
-| J / K | 向下、向上看 |
-| 1 至 4 | 直接選擇泥土、草地、原木、木板 |
-| - / = | 切換上一種、下一種方塊 |
-| C / X | 在瞄準的表面放置方塊、拆除瞄準的方塊 |
-| M | 開啟地圖選單，按 N 新增地圖 |
-| T | 開啟聊天與歷史，Enter 送出，Esc 取消 |
-| ↑ ↓ / Page Up、Page Down | 聊天時逐行或分頁捲動 |
-| P | 編輯姓名與角色顏色 |
-| ? / F1 | 顯示操作說明 |
-| Esc | 遊戲中離開當前世界，回主選單 |
-| Q | 離開遊戲 |
+| W / A / S / D | Move forward, left, backward, or right |
+| Space / `'` | Fly up or down |
+| H / J / K / L | Look left, down, up, or right |
+| 1–4 | Select dirt, grass, log, or planks |
+| - / = | Previous or next block |
+| C / X | Place against the targeted face or remove the targeted block |
+| M / N | Open local worlds, then create a world |
+| T | Open chat and history. Enter sends and Esc cancels. |
+| ↑ / ↓ or Page Up / Page Down | Scroll chat by one or six lines |
+| P | Edit your name and color |
+| ? / F1 | Show controls |
+| Esc | Leave the current world and return to the main menu |
+| Q | Quit the game |
 
-聊天訊息在畫面上顯示 8 秒，按 T 可回看本次連線最近 200 筆訊息與進出通知。每則最多 256 個字元，可輸入中文、貼上文字。切換世界或離開連線會清除對話。
+Chat messages stay on screen for eight seconds. Press T to review the last 200 messages and join/leave notices from this connection. The input accepts up to 256 characters, including Chinese text and pasted text. Leaving the session clears history.
 
-## 建置與直接連線
+## Build and run
 
 ```sh
 cargo build --release --locked --bins
 ./target/release/voxst --help
 ./target/release/server --help
+cargo test --release --locked
 ```
 
-建置會在 `target/release/` 產生遊戲 `voxst`、獨立伺服器 `server` 和材質轉換工具 `texture`。傳入遊戲參數會略過主選單，直接加入指定伺服器。命令列指定 localhost 且沒有伺服器時會自動開房。原本的 `build.sh`、`run.sh` 仍可使用。
+Cargo builds the game (`voxst`), standalone server (`server`), and texture converter (`texture`) in `target/release/`. Passing game arguments skips the menu. A direct connection to localhost starts a local server if none is listening. The optional `build.sh` and `run.sh` wrappers still work.
 
-## 多人連線
+## Multiplayer
 
-在主機上執行以下指令，讓同一個區域網路的玩家加入。伺服器會監聽所有 IPv4 介面，請只在可信任的網路使用。只想在本機測試時，將 `0.0.0.0` 改成 `127.0.0.1`。
+To host on a trusted LAN, start the standalone server. Use `127.0.0.1` instead of `0.0.0.0` to limit access to this computer.
 
 ```sh
 ./target/release/server --listen 0.0.0.0 --port 46000 --world world/saves/home.lua
 ```
 
-其他玩家將範例 IP 換成主機的區網 IPv4 位址。主機上的玩家可以另開終端機執行 `./target/release/voxst --name Alex`。
+Choose **Multiplayer** and enter the host's LAN address, or connect directly. The host can join from another terminal with `./target/release/voxst --name Alex`.
 
 ```sh
 ./target/release/voxst --server 192.168.1.20 --port 46000 --name Sam
 ```
 
-玩家名稱請避免空格，最多保留 24 個字元。TCP 負責登入、聊天、方塊和位置同步，UDP 傳送移動與視角。兩者使用同一個連接埠。按 Ctrl+C 停止獨立伺服器。
+Names use up to 24 non-whitespace characters. Allow both TCP and UDP on the same port. TCP carries login, profiles, chat, block edits, and positions. UDP carries movement and camera input. Stop the standalone server with Ctrl+C.
 
-## 新增與切換地圖
+## Worlds and saves
 
-在遊戲裡按 **M**，用 ↑ ↓ 選擇存檔，按 **Enter** 進入。按 **Esc** 返回。聊天時請先關閉輸入框。
+Press **M → N** during play. Enter a name using 1–32 ASCII letters, digits, hyphens, or underscores. Select a terrain with ↑ and ↓, then press Enter. Existing names cannot be overwritten.
 
-要建立新世界，按 **M → N**，輸入 1 到 32 個英文字母、數字、底線或連字號，用 ↑ ↓ 選擇地形，再按 **Enter**。同名存檔不會被覆蓋。
-
-| 地形 | 特色 |
+| Template | Landscape |
 | --- | --- |
-| [Hillside cabin](world/cabin.lua) | 起伏的草坡、樹林和木屋，預設世界 `home` 使用這張地圖 |
-| [Sky islands](world/sky.lua) | 五座高低不同的浮島，沿著木橋走到瞭望門 |
-| [Winding canyon](world/canyon.lua) | 沿蜿蜒的谷底穿過岩層和兩座高架橋 |
-| [Volcano](world/crater.lua) | 從南側山口進入火山盆地，沿螺旋踏板爬升 |
-| [Flat grassland](world/flat.lua) | 33 × 33 的平坦草地，適合自由建造 |
+| [Hillside cabin](world/cabin.lua) | Rolling hills, trees, and a cabin. The default for `home`. |
+| [Sky islands](world/sky.lua) | Five floating islands, a wooden bridge, and a lookout. |
+| [Winding canyon](world/canyon.lua) | Layered cliffs with two high crossings. |
+| [Volcano](world/crater.lua) | A terraced crater with a southern pass and spiral steps. |
+| [Flat grassland](world/flat.lua) | An open 33 × 33 building plot. |
 
-切換成功後會在本機開啟私人世界，使用系統分配的連接埠。若你原先連到別人的房間，切換只會讓你離開。若你是遊戲內建伺服器的房主，舊房間會關閉。想讓房間持續運作，請另開獨立伺服器。
+Opening a different local world leaves the current server. If you host through the game, this closes the old room for everyone. Use a standalone server to keep a room running independently.
 
-### 存檔與備份
+The first visit to Local worlds creates `world/saves/home.lua`. Each new save starts with a copy of its terrain script. The server appends edits to that save. Git ignores the entire save directory. Back it up to keep your worlds and profile. To import an older save, stop the old server and copy its `world.lua` to `world/saves/legacy.lua`. Only load trusted Lua files.
 
-`world/*.lua` 是地形範例。第一次開啟本機清單會建立 `world/saves/home.lua`，之後可從清單選取這份進度。其他世界可按 M 切換。玩家操作只會追加到對應存檔，整個 `world/saves/` 都由 Git 忽略。備份時複製這個資料夾即可。要匯入舊版進度，請先關閉舊伺服器，將原本的 `world.lua` 複製為 `world/saves/legacy.lua`，再按 M 選取。只載入可信任的 Lua 檔案。
-
-也可以直接指定存檔或範例。指定範例時會使用 `world/saves/` 下同名的副本。其他自訂路徑會直接作為可寫存檔，若不存在則生成平原。每個存檔同時只能由一個新版伺服器開啟。
+When starting a server from the repository, passing an existing bundled template path selects a same-named save under `world/saves/`. Custom paths are writable saves. A missing custom file starts as grassland. Only one server can lock a save at a time.
 
 ```sh
 ./target/release/voxst --world world/sky.lua --port 46100
 ./target/release/voxst --world world/saves/demo.lua --port 46101
 ```
 
-### 多房間
-
-`--world` 只在啟動新伺服器時生效。每個房間應使用不同的存檔。以下指令會在本機啟動三間房，連接埠為 46000 到 46002，存檔分別為 `world/saves/room0.lua` 到 `world/saves/room2.lua`。
+The `--world` flag only applies when starting a server. To run three local rooms with separate saves on ports 46000–46002, build all binaries and run the following command.
 
 ```sh
-cargo build --release --locked --bins
 ./rooms.sh ./target/release/server 3 46000 127.0.0.1 ./world/saves
 ```
 
-另開終端機執行 `./target/release/voxst --port 46001` 加入第二間房。回到啟動房間的終端機按 Ctrl+C 可一起關閉。
+Join the second room with `./target/release/voxst --port 46001`. Press Ctrl+C in the hosting terminal to stop all three rooms.
 
-## 常見問題
+## Terminal compatibility
 
-- **出現 interactive terminal 或 Device not configured**　請在 Terminal、iTerm2 或 VS Code 整合終端機執行，避免使用只顯示輸出的面板或將遊戲畫面導向檔案。
-- **看得到畫面但無法移動**　確認主機的 UDP 連接埠可達。若按住按鍵時移動斷續，請試用支援鍵盤按下和放開事件的終端機。
-- **連到錯的地圖**　檢查同一連接埠是否已有伺服器，或改用 `./target/release/voxst --port 46101` 啟動另一個本機世界。
+Use a true-color terminal, preferably at least 80 × 24. Voxst uses the reported pixel dimensions for projection when available and falls back to a 10 × 22 cell ratio.
 
-目前執行的伺服器實作在 [src/server.rs](src/server.rs)。根目錄的 `server.c` 和 `slides/` 保留早期實作與簡報，建置腳本不會用到它們。
+- **Ghostty, Kitty, and iTerm2** — Voxst probes keyboard support at startup. If supported, gameplay tracks key presses and releases. Menus and chat use normal text input. Focus loss clears movement when the terminal reports it.
+- **Stuck keys or remote sessions** — Try `VOXST_KEYBOARD=legacy ./target/release/voxst`. This skips negotiation and holds movement and look keys for 90 ms per input. A long system key-repeat delay can still cause a pause before repeats start.
+
+## Troubleshooting
+
+- **Device not configured** — Run in an interactive terminal with a TTY. Avoid output-only panels and redirected output.
+- **Connected but unable to move** — Check UDP reachability on the server port.
+- **Unexpected world** — Check for an existing server on the same port. Use another port or select a private world in the menu.
+
+The active server is [src/server.rs](src/server.rs). Cargo does not build the earlier C prototype in `server.c`.
