@@ -202,13 +202,14 @@ pub fn run(
         && terminal::supports_keyboard_enhancement().unwrap_or(false);
 
     let mut stdout = io::stdout();
+    let mut listen = false;
     let mut term_guard = TerminalGuard::enter(&mut stdout, kb_enhanced)?;
 
     loop {
         term_guard.set_game_keys(&mut stdout, false)?;
         let (net, path) = match session.take() {
             Some(s) => s,
-            None => match ui::lobby(&mut stdout, &mut profile)? {
+            None => match ui::lobby(&mut stdout, &mut profile, &mut listen, &tex_loader)? {
                 Some(s) => s,
                 None => return Ok(()),
             },
@@ -223,7 +224,6 @@ pub fn run(
         )? {
             Exit::Quit => return Ok(()),
             Exit::Title => {}
-            Exit::Switch(next) => session = Some(next),
         }
     }
 }
@@ -231,7 +231,6 @@ pub fn run(
 enum Exit {
     Quit,
     Title,
-    Switch(ui::Session),
 }
 
 fn sky(width: usize, height: usize) -> Framebuffer {
@@ -295,6 +294,11 @@ fn play(
     let mut redraw = false;
     let mut last_input = Instant::now();
     let mut last_mask = 0u8;
+    let mut help_offset: Option<usize> = None;
+    let mut address = String::new();
+    let mut frames = 0;
+    let mut fps = 0;
+    let mut sample = Instant::now();
 
     'game_loop: loop {
         timer.update();
@@ -312,31 +316,51 @@ fn play(
                     {
                         event.code = KeyCode::Char('?');
                     }
+                    if let Some(offset) = &mut help_offset {
+                        if !event.kind.is_release() {
+                            match event.code {
+                                KeyCode::Down => *offset += 1,
+                                KeyCode::Up => *offset = offset.saturating_sub(1),
+                                KeyCode::Esc | KeyCode::Char('?') | KeyCode::F(1) => {
+                                    help_offset = None;
+                                    term_guard.set_game_keys(stdout, true)?;
+                                }
+                                _ => {}
+                            }
+                        }
+                        continue;
+                    }
                     if !chat.open && event.kind.is_press() {
                         match event.code {
                             KeyCode::Esc => return Ok(Exit::Title),
-                            KeyCode::Char('m' | 'M' | 'p' | 'P' | '?') | KeyCode::F(1) => {
+                            KeyCode::Char('p' | 'P' | '?') | KeyCode::F(1) => {
                                 keys.clear();
                                 net.send_input(0, cam.yaw, cam.pitch);
                                 term_guard.set_game_keys(stdout, false)?;
-                                match event.code {
-                                    KeyCode::Char('m' | 'M') => {
-                                        if let Some((net, path)) =
-                                            world_menu::open(stdout, profile, current)?
-                                        {
-                                            return Ok(Exit::Switch((net, Some(path))));
-                                        }
+                                if matches!(event.code, KeyCode::Char('p' | 'P')) {
+                                    let mine = net.my_id();
+                                    let auto = profile::allocate(
+                                        0,
+                                        colors
+                                            .iter()
+                                            .filter(|(id, _)| Some(**id) != mine)
+                                            .map(|(_, c)| *c),
+                                    );
+                                    let assigned = mine
+                                        .and_then(|id| player_names.get(&(id as usize)))
+                                        .map(String::as_str);
+                                    if ui::edit(stdout, profile, auto, assigned)? {
+                                        net.profile(profile)?;
                                     }
-                                    KeyCode::Char('p' | 'P') => {
-                                        if ui::edit(stdout, profile)? {
-                                            net.profile(profile)?;
-                                        }
-                                    }
-                                    _ => ui::help(stdout)?,
+                                    term_guard.set_game_keys(stdout, true)?;
+                                    timer.update();
+                                    sample = Instant::now();
+                                    frames = 0;
+                                    redraw = true;
+                                } else {
+                                    help_offset = Some(0);
+                                    address = net.address_label();
                                 }
-                                term_guard.set_game_keys(stdout, true)?;
-                                timer.update();
-                                redraw = true;
                                 continue;
                             }
                             _ => {}
@@ -453,7 +477,13 @@ fn play(
         }
 
         if has_initial_pos {
-            cam.pos = cam.pos.lerp(target_pos, (timer.delta() * 20.0).min(1.0));
+            let next = cam.pos.lerp(target_pos, (timer.delta() * 20.0).min(1.0));
+            // Interpolation across a corner can cut through a block.
+            cam.pos = if server::is_blocked(&scene, next) {
+                target_pos
+            } else {
+                next
+            };
         }
 
         fb.clone_from(&background);
@@ -469,21 +499,56 @@ fn play(
             .and_then(|id| colors.get(&id))
             .copied()
             .unwrap_or(profile.color);
-        fb.text(
-            1,
-            0,
-            &format!(
-                "{}  /  {label}    {:.0}  {:.0}  {:.0}",
-                profile.name, cam.pos.x, cam.pos.y, cam.pos.z
-            ),
-            profile::swatch(own),
+        if sample.elapsed() >= Duration::from_millis(500) {
+            fps = (frames as f64 / sample.elapsed().as_secs_f64()).round() as u32;
+            frames = 0;
+            sample = Instant::now();
+        }
+        let display = net
+            .my_id()
+            .and_then(|id| player_names.get(&(id as usize)))
+            .unwrap_or(&profile.name);
+        let info = format!(
+            "({:.1},{:.1},{:.1})  Yaw {:.0}° Pitch {:.0}°  {} FPS",
+            cam.pos.x,
+            cam.pos.y,
+            cam.pos.z,
+            cam.yaw.rem_euclid(360.),
+            cam.pitch,
+            fps
         );
-        if width >= 65
-            && width
-                > 48 + unicode_width::UnicodeWidthStr::width(label)
-                    + unicode_width::UnicodeWidthStr::width(profile.name.as_str())
+        let hint = "? Help  Esc Leave";
+        let prefix = format!("{display} / {label}  ");
+        let prefix = if unicode_width::UnicodeWidthStr::width(prefix.as_str())
+            + info.chars().count()
+            + hint.len()
+            + 4
+            <= width
         {
-            fb.text(width - 27, 0, "T Chat   M Worlds   ? Help", ui::MUTED);
+            prefix
+        } else {
+            String::new()
+        };
+        if info.chars().count() + hint.len() + 4 <= width {
+            fb.text(1, 0, &format!("{prefix}{info}"), profile::swatch(own));
+            fb.text(width - hint.len() - 1, 0, hint, ui::LIGHT);
+        } else {
+            fb.text(
+                0,
+                0,
+                &format!(
+                    "({:.0},{:.0},{:.0}) {:.0}°/{:.0}° {fps} FPS",
+                    cam.pos.x,
+                    cam.pos.y,
+                    cam.pos.z,
+                    cam.yaw.rem_euclid(360.),
+                    cam.pitch
+                ),
+                ui::LIGHT,
+            );
+            if width >= 40 {
+                fb.text(width - 9, 0, "Esc Leave", ui::MUTED);
+            }
         }
         fb.stripe(0, height - 1, width, ui::INK);
         if !chat.open {
@@ -508,7 +573,11 @@ fn play(
             }
         }
         chat.draw(&mut fb);
+        if let Some(offset) = &mut help_offset {
+            ui::help(&mut fb, &address, offset);
+        }
         fb.present(stdout)?;
+        frames += 1;
         thread::sleep(Duration::from_millis(10));
     }
     Ok(Exit::Quit)

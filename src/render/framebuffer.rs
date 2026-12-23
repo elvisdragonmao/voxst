@@ -95,6 +95,18 @@ impl Framebuffer {
         }
     }
 
+    pub fn blit(&mut self, source: &Self, x: usize, y: usize) {
+        let n = source.width.min(self.width.saturating_sub(x));
+        if n == 0 {
+            return;
+        }
+        for row in 0..source.height.min(self.height.saturating_sub(y)) {
+            let dest = (y + row) * self.width + x;
+            let start = row * source.width;
+            self.pixels[dest..dest + n].copy_from_slice(&source.pixels[start..start + n]);
+        }
+    }
+
     pub fn present(&self, stdout: &mut impl Write) -> io::Result<()> {
         let mut buf = Vec::with_capacity(self.pixels.len() * 8);
         queue!(buf, BeginSynchronizedUpdate)?;

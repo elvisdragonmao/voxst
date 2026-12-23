@@ -88,7 +88,7 @@ pub fn key() -> io::Result<KeyCode> {
     }
 }
 
-pub fn help(out: &mut impl Write) -> io::Result<()> {
+pub fn help(f: &mut Framebuffer, address: &str, offset: &mut usize) {
     let lines = [
         "W A S D     Move",
         "Space / '   Fly up / down",
@@ -97,40 +97,62 @@ pub fn help(out: &mut impl Write) -> io::Result<()> {
         "C / X       Place / break",
         "T           Chat and history",
         "Up / Down   Scroll chat   Enter send",
-        "Esc         Cancel chat / title screen",
-        "M           Local worlds",
         "P           Name and color",
-        "? / F1      Controls",
+        "? / F1      Toggle help",
+        "Esc         Close panel / leave world",
         "Q           Quit",
     ];
-    let mut offset = 0usize;
-    loop {
-        let mut f = backdrop()?;
-        let rows = f.height().clamp(4, lines.len() + 4);
-        let (x, y) = card(&mut f, rows, "CONTROLS");
-        let max = lines.len().saturating_sub(rows - 4);
-        offset = offset.min(max);
-        for (i, line) in lines.iter().skip(offset).take(rows - 4).enumerate() {
-            f.text(x + 1, y + 2 + i, line, LIGHT);
-        }
-        center(&mut f, y + rows - 1, "Up / Down   Esc back", MUTED);
-        f.present(out)?;
-        match key()? {
-            KeyCode::Down => offset = (offset + 1).min(max),
-            KeyCode::Up => offset = offset.saturating_sub(1),
-            KeyCode::Null => {}
-            _ => return Ok(()),
-        }
+    let rows = f.height().clamp(5, lines.len() + 5);
+    let (x, y) = card(f, rows, "HELP");
+    center(f, y + 1, address, GOLD);
+    *offset = (*offset).min(lines.len().saturating_sub(rows - 5));
+    for (i, line) in lines.iter().skip(*offset).take(rows - 5).enumerate() {
+        f.text(x + 1, y + 3 + i, line, LIGHT);
     }
+    center(f, y + rows - 1, "Up / Down   Esc back", MUTED);
 }
 
-pub fn edit(out: &mut impl Write, p: &mut Profile) -> io::Result<bool> {
+fn preview(f: &mut Framebuffer, y: usize, name: &str, color: usize) {
+    use crate::game::{Camera, Player, Scene};
+    let mut scene = Scene::new();
+    scene.update_player(1, Player::new(1, glam::IVec3::ZERO, color));
+    let width = f.width().min(52);
+    let mut image = Framebuffer::new(width, 8);
+    let camera = Camera {
+        pos: glam::DVec3::new(0., -0.5, 2.1),
+        yaw: 0.,
+        pitch: 0.,
+        width,
+        height: 8,
+        aspect_ratio: width as f64 / 16.,
+    };
+    for row in 0..8 {
+        image.stripe(0, row, width, INK);
+    }
+    // Use the same body, glyph, name projection and color as other clients.
+    crate::render::render_scene(
+        &mut image,
+        &scene,
+        &[],
+        &camera,
+        &[(1, name.to_owned())].into(),
+    );
+    f.blit(&image, (f.width() - width) / 2, y);
+}
+
+pub fn edit(
+    out: &mut impl Write,
+    p: &mut Profile,
+    auto: usize,
+    assigned: Option<&str>,
+) -> io::Result<bool> {
     let mut draft = p.clone();
     let mut replace = true;
     let mut error = String::new();
     loop {
         let mut f = backdrop()?;
-        let (x, y) = card(&mut f, 11, "PLAYER");
+        let large = f.height() >= 18;
+        let (x, y) = card(&mut f, if large { 18 } else { 11 }, "PLAYER");
         f.text(x + 2, y + 2, "Name", MUTED);
         f.text(
             x + 9,
@@ -142,15 +164,26 @@ pub fn edit(out: &mut impl Write, p: &mut Profile) -> io::Result<bool> {
         f.text(
             x + 9,
             y + 4,
-            &format!("<  ██  {}  >", PALETTE[draft.color].0),
+            &format!("<  @@  {}  >", PALETTE[draft.color].0),
             swatch(draft.color),
         );
-        for i in 1..PALETTE.len() {
-            f.text(x + 3 * i, y + 6, "██", swatch(i));
-        }
-        center(&mut f, y + 7, &error, Color::Red);
-        center(&mut f, y + 8, "Type name   Left / Right color", MUTED);
-        center(&mut f, y + 9, "Enter save   Esc cancel", ACCENT);
+        let effective = if draft.color == 0 { auto } else { draft.color };
+        let label = if draft.name == p.name {
+            assigned.unwrap_or(&draft.name)
+        } else {
+            &draft.name
+        };
+        let end = if large {
+            preview(&mut f, y + 6, label, effective);
+            y + 14
+        } else {
+            center(&mut f, y + 5, &format!("{label}  @@@@"), swatch(effective));
+            center(&mut f, y + 6, "@@@@", swatch(effective));
+            y + 7
+        };
+        center(&mut f, end, &error, Color::Red);
+        center(&mut f, end + 1, "Type name   Left / Right color", MUTED);
+        center(&mut f, end + 2, "Enter save   Esc cancel", ACCENT);
         f.present(out)?;
         match key()? {
             KeyCode::Esc => return Ok(false),
@@ -189,6 +222,26 @@ pub fn address(s: &str) -> Option<SocketAddrV4> {
         .filter(|a| a.port() != 0)
 }
 
+fn address_hint(input: &str) -> String {
+    let (ip, port) = input.split_once(':').unwrap_or((input, ""));
+    let mut parts = ip.split('.');
+    let fields = (0..4)
+        .map(|_| {
+            let part = parts.next().unwrap_or("");
+            format!("{part:_<3}")
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    format!(
+        "{fields}:{}",
+        if input.contains(':') {
+            format!("{port}_")
+        } else {
+            "46000".into()
+        }
+    )
+}
+
 fn join(out: &mut impl Write, p: &Profile) -> io::Result<Option<NetClient>> {
     let mut input = String::new();
     let mut error = String::new();
@@ -201,7 +254,7 @@ fn join(out: &mut impl Write, p: &Profile) -> io::Result<Option<NetClient>> {
             "IPv4 or IPv4:port   /   default 46000",
             MUTED,
         );
-        center(&mut f, y + 4, &format!("{input}_"), LIGHT);
+        center(&mut f, y + 4, &address_hint(&input), LIGHT);
         center(&mut f, y + 6, &error, GOLD);
         center(&mut f, y + 7, "Enter connect   Esc back", ACCENT);
         f.present(out)?;
@@ -220,11 +273,40 @@ fn join(out: &mut impl Write, p: &Profile) -> io::Result<Option<NetClient>> {
                 }
             }
             KeyCode::Backspace => {
+                error.clear();
                 input.pop();
             }
             KeyCode::Char(c)
-                if input.len() < 21 && (c.is_ascii_digit() || c == '.' || c == ':') =>
+                if c.is_ascii_digit()
+                    && !input.contains(':')
+                    && input.matches('.').count() < 3
+                    && input.rsplit('.').next().unwrap().len() == 3 =>
             {
+                input.push('.');
+                input.push(c);
+                error.clear();
+            }
+            KeyCode::Char(c)
+                if input.len() < 21
+                    && match c {
+                        '.' => {
+                            !input.contains(':')
+                                && input.matches('.').count() < 3
+                                && input.ends_with(|c: char| c.is_ascii_digit())
+                        }
+                        ':' => {
+                            !input.contains(':')
+                                && input.matches('.').count() == 3
+                                && !input.ends_with('.')
+                        }
+                        '0'..='9' => {
+                            input.rsplit(['.', ':']).next().unwrap().len()
+                                < if input.contains(':') { 5 } else { 3 }
+                        }
+                        _ => false,
+                    } =>
+            {
+                error.clear();
                 input.push(c)
             }
             _ => {}
@@ -233,19 +315,50 @@ fn join(out: &mut impl Write, p: &Profile) -> io::Result<Option<NetClient>> {
 }
 
 pub type Session = (NetClient, Option<PathBuf>);
-pub fn lobby(out: &mut impl Write, p: &mut Profile) -> io::Result<Option<Session>> {
+// Draw the bundled world once per terminal size. The title screen never
+// starts a server or evaluates a player save.
+fn landscape(w: usize, h: usize, tex: &crate::game::TextureLoader) -> io::Result<Framebuffer> {
+    let mut scene = crate::game::Scene::new();
+    crate::server::populate(include_str!("../world/sky.lua"), &mut scene)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    let mut f = crate::sky(w, h);
+    let cam = crate::game::Camera {
+        pos: glam::DVec3::new(0., 5., 10.),
+        yaw: 3.,
+        pitch: -8.,
+        width: w,
+        height: h,
+        aspect_ratio: crate::viewport_aspect(w, h),
+    };
+    crate::render::render_scene(&mut f, &scene, tex.textures(), &cam, &Default::default());
+    Ok(f)
+}
+
+pub fn lobby(
+    out: &mut impl Write,
+    p: &mut Profile,
+    listen: &mut bool,
+    tex: &crate::game::TextureLoader,
+) -> io::Result<Option<Session>> {
     let mut pick = 0;
+    let (w, h) = size()?;
+    let mut bg = landscape(w, h, tex)?;
+    let mut help_offset = None;
     loop {
-        let mut f = backdrop()?;
-        let tall = f.height() >= 19;
-        let y = f.height().saturating_sub(if tall { 18 } else { 10 }) / 2;
-        if tall && f.width() >= 38 {
+        let (w, h) = size()?;
+        if w != bg.width() || h != bg.height() {
+            bg = landscape(w, h, tex)?;
+        }
+        let mut f = bg.clone();
+        let tall = h >= 19 && w >= 38;
+        let y = h.saturating_sub(if tall { 19 } else { 10 }) / 2;
+        if tall {
             for (i, row) in [
-                "█   █  ███  █   █  ████ █████",
-                "█   █ █   █  █ █  █       █  ",
-                "█   █ █   █   █    ███    █  ",
-                " █ █  █   █  █ █      █   █  ",
-                "  █    ███  █   █ ████    █  ",
+                "@   @  @@@  @   @  @@@@ @@@@@",
+                "@   @ @   @  @ @  @       @  ",
+                "%   % %   %   %    %%%    %  ",
+                " # #  #   #  # #      #   #  ",
+                "  *    ***  *   * ****    *  ",
             ]
             .iter()
             .enumerate()
@@ -256,49 +369,77 @@ pub fn lobby(out: &mut impl Write, p: &mut Profile) -> io::Result<Option<Session
             center(&mut f, y, "V O X S T", ACCENT);
         }
         let top = y + if tall { 6 } else { 1 };
-        if tall && f.height() >= 21 {
-            center(&mut f, top + 12, "Up / Down   Enter select   ? Help", LIGHT);
-        }
         center(
             &mut f,
             top,
-            &format!("{}  /  {}", p.name, PALETTE[p.color].0),
+            &format!("  {}  /  {}  ", p.name, PALETTE[p.color].0),
             swatch(p.color),
         );
-        let w = f.width().min(34);
-        let x = (f.width() - w) / 2;
-        for (i, label) in ["Local worlds", "Multiplayer", "Player", "Controls", "Quit"]
-            .iter()
-            .enumerate()
-        {
+        let labels = [
+            "Local worlds",
+            if *listen {
+                "Listen    [ON]"
+            } else {
+                "Listen   [OFF]"
+            },
+            "Multiplayer",
+            "Player",
+            "Quit",
+        ];
+        for (i, label) in labels.iter().enumerate() {
             let row = top + 2 + i * if tall { 2 } else { 1 };
-            f.stripe(x, row, w, if pick == i { ACCENT } else { INK });
-            if pick == i {
-                f.text(x + 1, row, ">", INK);
+            let text = if pick == i {
+                format!("  > {label:^16} <  ")
+            } else {
+                format!("    {label:^16}    ")
+            };
+            center(&mut f, row, &text, if pick == i { GOLD } else { LIGHT });
+        }
+        let hint = if pick == 1 {
+            if *listen {
+                "  LAN open on all interfaces  "
+            } else {
+                "  Local play only  "
             }
-            center(&mut f, row, label, if pick == i { INK } else { LIGHT });
+        } else {
+            "  Up / Down   Enter select   ? Help  "
+        };
+        center(&mut f, top + if tall { 12 } else { 7 }, hint, ACCENT);
+        if let Some(offset) = &mut help_offset {
+            help(&mut f, "Start a world to see its address", offset);
         }
         f.present(out)?;
-        match key()? {
-            KeyCode::Up => pick = (pick + 4) % 5,
-            KeyCode::Down => pick = (pick + 1) % 5,
+        let key = key()?;
+        if let Some(offset) = &mut help_offset {
+            match key {
+                KeyCode::Down => *offset += 1,
+                KeyCode::Up => *offset = offset.saturating_sub(1),
+                KeyCode::Null => {}
+                _ => help_offset = None,
+            }
+            continue;
+        }
+        match key {
+            KeyCode::Up => pick = (pick + labels.len() - 1) % labels.len(),
+            KeyCode::Down => pick = (pick + 1) % labels.len(),
             KeyCode::Char('q') => return Ok(None),
-            KeyCode::F(1) | KeyCode::Char('?') => help(out)?,
+            KeyCode::F(1) | KeyCode::Char('?') => help_offset = Some(0),
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if pick == 1 => *listen = !*listen,
             KeyCode::Enter => match pick {
                 0 => {
-                    if let Some((net, path)) = world_menu::open(out, p, None)? {
+                    if let Some((net, path)) = world_menu::open(out, p, *listen)? {
                         return Ok(Some((net, Some(path))));
                     }
                 }
-                1 => {
+                1 => *listen = !*listen,
+                2 => {
                     if let Some(net) = join(out, p)? {
                         return Ok(Some((net, None)));
                     }
                 }
-                2 => {
-                    edit(out, p)?;
+                3 => {
+                    edit(out, p, 1, None)?;
                 }
-                3 => help(out)?,
                 _ => return Ok(None),
             },
             _ => {}
@@ -308,6 +449,7 @@ pub fn lobby(out: &mut impl Write, p: &mut Profile) -> io::Result<Option<Session
 
 #[test]
 fn address_defaults_and_validation() {
+    assert_eq!(address_hint(""), "___.___.___.___:46000");
     assert_eq!(address("127.0.0.1").unwrap().port(), 46000);
     assert_eq!(address("192.168.1.4:1234").unwrap().port(), 1234);
     assert!(address("300.0.0.1").is_none());

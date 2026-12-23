@@ -79,3 +79,12 @@ fn auto_reuses_free_colors_before_sharing() {
     assert_eq!(allocate(0, (1..9).chain([1])), 2);
     assert_eq!(allocate(5, [5].into_iter()), 5);
 }
+
+// JOIN and CHAT use a single space-delimited name field.
+pub fn wire_name(name: &str) -> String {
+    name.replace('%', "%25").replace(' ', "%20")
+}
+
+pub fn display_name(name: &str) -> String {
+    name.replace("%20", " ").replace("%25", "%")
+}

@@ -1,3 +1,4 @@
+-- name: Hillside cabin
 -- World generator
 local MIN_X, MAX_X = -18, 18
 local MIN_Z, MAX_Z = -18, 18

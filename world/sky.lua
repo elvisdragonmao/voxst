@@ -1,3 +1,4 @@
+-- name: Sky islands and a timber bridge
 -- Islands narrow to stone-like tips beneath the grass.
 local function island(cx, cy, cz, r)
     for x = -r, r do

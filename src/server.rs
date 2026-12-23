@@ -1,4 +1,7 @@
-use crate::game::{Block, Scene};
+use crate::{
+    game::{Block, Scene},
+    profile::wire_name,
+};
 use glam::{DVec3, IVec3};
 use log::{info, warn};
 use mlua::Lua;
@@ -46,6 +49,11 @@ fn load_world(path: &Path, scene: &mut Scene) -> Result<File, Box<dyn std::error
     file.try_lock()
         .map_err(|e| io::Error::other(format!("Cannot lock {}: {e}", path.display())))?;
     let script = fs::read_to_string(path)?;
+    populate(&script, scene)?;
+    Ok(file)
+}
+
+pub(crate) fn populate(script: &str, scene: &mut Scene) -> mlua::Result<()> {
     let lua = Lua::new();
     let changes = Rc::new(RefCell::new(Vec::<(IVec3, usize)>::new()));
 
@@ -61,7 +69,7 @@ fn load_world(path: &Path, scene: &mut Scene) -> Result<File, Box<dyn std::error
         lua.globals().set("set", set_fn)?;
     }
 
-    lua.load(&script).exec()?;
+    lua.load(script).exec()?;
     drop(lua);
 
     let applied = match Rc::try_unwrap(changes) {
@@ -77,7 +85,7 @@ fn load_world(path: &Path, scene: &mut Scene) -> Result<File, Box<dyn std::error
         }
     }
 
-    Ok(file)
+    Ok(())
 }
 
 fn append_set(file: &mut File, x: i32, y: i32, z: i32, blk: usize) -> io::Result<()> {
@@ -85,13 +93,63 @@ fn append_set(file: &mut File, x: i32, y: i32, z: i32, blk: usize) -> io::Result
     file.flush()
 }
 
-fn is_blocked(scene: &Scene, pos: DVec3) -> bool {
-    let top_pos = pos.floor().as_ivec3();
-    let bottom_pos = top_pos - IVec3::Y;
-    !in_bounds(top_pos)
-        || !in_bounds(bottom_pos)
-        || scene.exists(top_pos)
-        || scene.exists(bottom_pos)
+// A face touching an adjacent cell does not occupy it. Snap floating point
+// noise at integer boundaries before enumerating all intersected cells.
+fn occupied(pos: DVec3) -> impl Iterator<Item = IVec3> {
+    let body = crate::game::Player::bounds(pos);
+    let lo = (body.min() + 1e-9).floor().as_ivec3();
+    let hi = (body.max() - 1e-9).floor().as_ivec3();
+    (lo.x..=hi.x).flat_map(move |x| {
+        (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)))
+    })
+}
+
+pub(crate) fn is_blocked(scene: &Scene, pos: DVec3) -> bool {
+    occupied(pos).any(|p| !in_bounds(p) || scene.exists(p))
+}
+
+fn spawn_position(scene: &Scene, players: &HashMap<usize, Player>) -> Option<DVec3> {
+    let available = |p: DVec3| {
+        !is_blocked(scene, p)
+            && !players.values().any(|other| {
+                let d = (other.pos - p).abs();
+                d.x < 1.0 && d.y < 2.0 && d.z < 1.0
+            })
+    };
+    (0..16)
+        .map(|x| DVec3::new(x as f64, 3., 5.))
+        .find(|&p| available(p))
+        .or_else(|| {
+            for y in (3..=MAX_BOUND.y).chain((MIN_BOUND.y + 1..3).rev()) {
+                for z in MIN_BOUND.z..=MAX_BOUND.z {
+                    for x in MIN_BOUND.x..=MAX_BOUND.x {
+                        let p = IVec3::new(x, y, z).as_dvec3();
+                        if available(p) {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+            None
+        })
+}
+
+fn unique_name(base: &str, players: &HashMap<usize, Player>, slot: usize) -> String {
+    let taken = |name: &str| {
+        players
+            .iter()
+            .any(|(&i, p)| i != slot && p.active && !p.dead && p.name == name)
+    };
+    if !taken(base) {
+        return base.to_owned();
+    }
+    for n in 2.. {
+        let name = format!("{base} {n}");
+        if !taken(&name) {
+            return name;
+        }
+    }
+    unreachable!()
 }
 
 struct Player {
@@ -110,7 +168,7 @@ struct Player {
 }
 
 impl Player {
-    fn new(stream: TcpStream, slot: usize) -> Self {
+    fn new(stream: TcpStream, pos: DVec3) -> Self {
         Self {
             stream,
             active: false,
@@ -119,7 +177,7 @@ impl Player {
             seq: 0,
             name: String::new(),
             color: 0,
-            pos: DVec3::new(slot as f64, 3.0, 5.0),
+            pos,
             yaw: 0.0,
             pitch: 0.0,
             move_mask: 0,
@@ -151,14 +209,17 @@ impl Player {
         let diff = (move_dir * fwd as f64 + move_right * right as f64 + DVec3::Y * up as f64)
             * (0.20 / (m2 as f64).sqrt());
 
-        if is_blocked(scene, self.pos) {
-            self.pos += diff;
-            return;
-        }
-
         for axis in 0..3 {
             let mut temp = self.pos;
             temp[axis] += diff[axis];
+            if is_blocked(scene, temp) {
+                // The body has integer extents and one step is at most 0.2.
+                temp[axis] = if diff[axis] > 0.0 {
+                    temp[axis].floor()
+                } else {
+                    temp[axis].ceil()
+                };
+            }
             if !is_blocked(scene, temp) {
                 self.pos = temp;
             }
@@ -215,13 +276,9 @@ pub fn run(
             stream.set_nonblocking(false)?;
             stream.set_write_timeout(Some(Duration::from_secs(2)))?;
             let reader_stream = stream.try_clone()?;
-            let spawn = (0..16)
-                .find(|&x| {
-                    !players
-                        .values()
-                        .any(|p| p.pos.x.floor() == x as f64 && p.pos.z.floor() == 5.0)
-                })
-                .unwrap_or(0);
+            let Some(spawn) = spawn_position(&scene, &players) else {
+                continue;
+            };
             players.insert(slot, Player::new(stream, spawn));
 
             let tx = tx.clone();
@@ -261,6 +318,8 @@ pub fn run(
                         parts.next().map(str::parse::<f64>),
                         parts.next().map(str::parse::<f64>),
                     )
+                    && yaw.is_finite()
+                    && pitch.is_finite()
                     && mv & !0x3f == 0
                 {
                     for p in players.values_mut() {
@@ -302,17 +361,21 @@ pub fn run(
                                 .filter(|(s, other)| **s != slot && other.active && !other.dead)
                                 .map(|(_, other)| other.color),
                         );
+                        let name = unique_name(&profile.name, &players, slot);
                         let p = players.get_mut(&slot).unwrap();
-                        p.name = profile.name;
+                        p.name = name;
                         p.color = color;
                         if joining {
                             next_id += 1;
                             p.id = next_id;
                             p.active = true;
                             info!("player joined: id={} name={} slot={slot}", p.id, p.name);
-                            new_joins.push((slot, p.id, p.name.clone(), color));
+                            new_joins.push((slot, p.id, wire_name(&p.name), color));
                         } else {
-                            outgoing.push((None, format!("JOIN {} {} {color}\n", p.id, p.name)));
+                            outgoing.push((
+                                None,
+                                format!("JOIN {} {} {color}\n", p.id, wire_name(&p.name)),
+                            ));
                         }
                     } else if joining {
                         players.get_mut(&slot).unwrap().dead = true;
@@ -325,6 +388,13 @@ pub fn run(
                             parts.next().map(str::parse::<usize>),
                         ) {
                             let pos = IVec3::new(x, y, z);
+                            if blk != 0
+                                && players.values().any(|player| {
+                                    !player.dead && occupied(player.pos).any(|cell| cell == pos)
+                                })
+                            {
+                                continue;
+                            }
                             if in_bounds(pos) && blk <= 4 && scene.exists(pos) == (blk == 0) {
                                 if let Err(e) = append_set(&mut save_file, x, y, z, blk) {
                                     warn!("failed to append world save: {e}");
@@ -342,7 +412,7 @@ pub fn run(
                         && !msg.is_empty()
                     {
                         info!("chat: id={} name={} msg={msg}", p.id, p.name);
-                        outgoing.push((None, format!("CHAT {} {msg}\n", p.name)));
+                        outgoing.push((None, format!("CHAT {} {msg}\n", wire_name(&p.name))));
                     }
                 }
             }
@@ -358,7 +428,9 @@ pub fn run(
                 if other.active && !other.dead && oslot != slot {
                     welcome.push_str(&format!(
                         "JOIN {} {} {}\n",
-                        other.id, other.name, other.color
+                        other.id,
+                        wire_name(&other.name),
+                        other.color
                     ));
                 }
             }
@@ -427,12 +499,42 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn body_stops_at_ceiling_and_checks_fractional_edges() {
+        let mut scene = Scene::new();
+        scene.try_insert(Block::new(1, IVec3::new(0, 4, 5)));
+        let start = DVec3::new(0., 3., 5.);
+        assert!(!is_blocked(&scene, start));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut player = Player::new(
+            TcpStream::connect(listener.local_addr().unwrap()).unwrap(),
+            start - DVec3::Y * 0.35,
+        );
+        player.move_mask = 16;
+        for _ in 0..12 {
+            player.step_move(&scene);
+        }
+        assert_eq!(player.pos, start);
+        player.move_mask = 8;
+        player.step_move(&scene);
+        assert!(player.pos.x > 0.0);
+        assert!(is_blocked(&scene, start + DVec3::Y * 0.01));
+        assert!(is_blocked(&scene, start + DVec3::new(-0.9, 0.2, 0.8)));
+        assert!(!is_blocked(&scene, start + DVec3::new(-1., 0.2, 0.8)));
+        assert!(is_blocked(&scene, DVec3::new(31.1, 3., 5.)));
+        assert!(is_blocked(&scene, DVec3::new(0., 23.1, 5.)));
+        scene.try_insert(Block::new(1, IVec3::new(0, 3, 5)));
+        let safe = spawn_position(&scene, &HashMap::new()).unwrap();
+        assert_ne!(safe, start);
+        assert!(!is_blocked(&scene, safe));
+    }
+
+    #[test]
     fn terrain_copies_load_independently() {
         let dir = std::env::temp_dir().join(format!("voxst-terrain-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let mut shapes = HashSet::new();
-        for &(terrain, _) in TERRAINS {
-            let path = create(&dir, terrain, terrain).unwrap();
+        for &(terrain, script) in TERRAINS {
+            let path = create(&dir, terrain, script).unwrap();
             let source = format!("world/{terrain}.lua");
             let original = fs::read(&source).unwrap();
             assert_eq!(fs::read(&path).unwrap(), original);
@@ -445,7 +547,7 @@ mod tests {
             append_set(&mut file, 30, 20, 30, 2).unwrap();
             drop(file);
             assert_eq!(
-                create(&dir, terrain, terrain).unwrap_err().kind(),
+                create(&dir, terrain, script).unwrap_err().kind(),
                 io::ErrorKind::AlreadyExists
             );
             let mut reloaded = Scene::new();

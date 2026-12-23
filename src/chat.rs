@@ -68,8 +68,10 @@ impl Chat {
         let bottom = f.height() - 1;
         let width = w.saturating_sub(2).clamp(2, 76);
         let mut lines = Vec::new();
+        let now = Instant::now();
         for (text, time) in self.history.iter().rev() {
-            if !self.open && time.elapsed() >= Duration::from_secs(8) {
+            let age = now.duration_since(*time);
+            if !self.open && age >= Duration::from_secs(8) {
                 break;
             }
             let mut parts = vec![String::new()];
@@ -83,17 +85,24 @@ impl Chat {
                 parts.last_mut().unwrap().push(c);
                 col += n;
             }
-            lines.extend(parts.into_iter().rev());
+            let opacity = opacity(age, self.open);
+            lines.extend(parts.into_iter().rev().map(|text| (text, opacity)));
             if !self.open && lines.len() >= 4 {
                 break;
             }
         }
         let rows = bottom.saturating_sub(1).min(if self.open { 14 } else { 4 });
         self.scroll = self.scroll.min(lines.len().saturating_sub(rows));
-        for (i, line) in lines.iter().skip(self.scroll).take(rows).enumerate() {
+        for (i, (line, opacity)) in lines.iter().skip(self.scroll).take(rows).enumerate() {
             let y = bottom - 1 - i;
             f.stripe(0, y, width + 2, INK);
-            f.text(1, y, line, LIGHT);
+            let color = if *opacity >= 1.0 {
+                LIGHT
+            } else {
+                let blend = |base: f32, light: f32| (base + (light - base) * opacity).round() as u8;
+                crate::ui::rgb(blend(15., 244.), blend(25., 246.), blend(43., 226.))
+            };
+            f.text(1, y, line, color);
         }
         if self.open {
             let y = bottom.saturating_sub(1 + rows.min(lines.len()));
@@ -132,5 +141,21 @@ fn expiry_hides_but_keeps_history() {
         let mut bytes = Vec::new();
         f.present(&mut bytes).unwrap();
         assert_eq!(String::from_utf8(bytes).unwrap().contains("old"), open);
+    }
+}
+
+fn opacity(age: Duration, open: bool) -> f32 {
+    if open {
+        1.0
+    } else {
+        ((8.0 - age.as_secs_f32()) / 2.0).clamp(0., 1.)
+    }
+}
+
+#[test]
+fn fade_only_affects_closed_chat() {
+    for (seconds, value) in [(6, 1.0), (7, 0.5), (8, 0.)] {
+        assert_eq!(opacity(Duration::from_secs(seconds), false), value);
+        assert_eq!(opacity(Duration::from_secs(seconds), true), 1.);
     }
 }

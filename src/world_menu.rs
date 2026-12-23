@@ -1,6 +1,6 @@
 use crate::{
     net::NetClient,
-    world::{self, SAVES, TERRAINS},
+    world::{self, SAVES},
 };
 use crate::{profile::Profile, ui};
 use crossterm::{
@@ -15,16 +15,14 @@ use std::{
 pub fn open(
     out: &mut impl Write,
     player: &Profile,
-    current: Option<&Path>,
+    listen: bool,
 ) -> io::Result<Option<(NetClient, PathBuf)>> {
-    if current.is_none() && !Path::new(world::HOME).exists() {
+    if !Path::new(world::HOME).exists() {
         world::prepare(Path::new(world::HOME))?;
     }
     let mut saves = world::saves()?;
-    let mut selected = saves
-        .iter()
-        .position(|s| Some(s.as_path()) == current)
-        .unwrap_or(0);
+    let mut selected = 0usize;
+    let mut templates: Vec<(String, String)> = Vec::new();
     let mut creating = false;
     let mut name = String::new();
     let mut error = String::new();
@@ -44,35 +42,32 @@ pub fn open(
         let (count, index) = if creating {
             line(0, "NEW WORLD", ui::ACCENT)?;
             line(1, &format!("Name: {name}_"), Color::White)?;
-            (TERRAINS.len(), terrain)
+            (templates.len(), terrain)
         } else {
-            line(0, "LOCAL WORLDS     [N] New world", ui::ACCENT)?;
+            line(0, "LOCAL WORLDS", ui::ACCENT)?;
             line(
                 1,
-                if current.is_some() {
-                    "Switching closes the current hosted session."
+                if listen {
+                    "Listen ON   /   LAN hosting"
                 } else {
-                    "Choose a save or press N to create one."
+                    "Listen OFF   /   Private"
                 },
                 ui::MUTED,
             )?;
-            (saves.len(), selected)
+            (saves.len() + 1, selected)
         };
-        if count == 0 {
-            line(3, "No saves yet. Press N to create a world.", Color::Yellow)?;
-        }
         let first = (index + 1).saturating_sub(rows);
         for i in first..count.min(first + rows) {
             let label = if creating {
-                TERRAINS[i].1.to_owned()
+                templates[i].0.clone()
+            } else if i == 0 {
+                "+ New world".to_owned()
             } else {
-                let path = &saves[i];
-                let active = if Some(path.as_path()) == current {
-                    "  [playing]"
-                } else {
-                    ""
-                };
-                format!("{}{active}", path.file_stem().unwrap().to_string_lossy())
+                saves[i - 1]
+                    .file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
             };
             let (prefix, color) = if i == index {
                 ("> ", Color::Yellow)
@@ -87,7 +82,7 @@ pub fn open(
             if creating {
                 "Up/Down terrain   Enter create   Esc back"
             } else {
-                "Up/Down select    Enter open     Esc resume"
+                "Up/Down select    Enter open     Esc back"
             },
             ui::ACCENT,
         )?;
@@ -114,7 +109,14 @@ pub fn open(
             KeyCode::Up | KeyCode::Down | KeyCode::Enter if count == 0 => {}
             KeyCode::Up => *cursor = (index + count - 1) % count,
             KeyCode::Down => *cursor = (index + 1) % count,
-            KeyCode::Char('n' | 'N') if !creating => creating = true,
+            KeyCode::Enter if !creating && selected == 0 => match world::templates() {
+                Ok(list) => {
+                    templates = list;
+                    creating = true;
+                    terrain = 0;
+                }
+                Err(e) => error = e.to_string(),
+            },
             KeyCode::Backspace if creating => {
                 name.pop();
             }
@@ -127,10 +129,10 @@ pub fn open(
             }
             KeyCode::Enter => {
                 let path = if creating {
-                    match world::create(Path::new(SAVES), &name, TERRAINS[terrain].0) {
+                    match world::create(Path::new(SAVES), &name, &templates[terrain].1) {
                         Ok(path) => {
                             saves.push(path.clone());
-                            selected = saves.len() - 1;
+                            selected = saves.len();
                             creating = false;
                             name.clear();
                             path
@@ -145,16 +147,19 @@ pub fn open(
                         }
                     }
                 } else {
-                    saves[selected].clone()
+                    saves[selected - 1].clone()
                 };
-                if Some(path.as_path()) == current {
-                    return Ok(None);
-                }
                 let Some(file) = path.to_str() else {
                     error = "Invalid filename".into();
                     continue;
                 };
-                match NetClient::connect("127.0.0.1", 0, player, Some("127.0.0.1"), file) {
+                match NetClient::connect(
+                    "127.0.0.1",
+                    0,
+                    player,
+                    Some(if listen { "0.0.0.0" } else { "127.0.0.1" }),
+                    file,
+                ) {
                     Ok(net) => return Ok(Some((net, path))),
                     Err(e) => error = e.to_string(),
                 }

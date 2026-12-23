@@ -1,3 +1,4 @@
+-- name: Winding canyon and high crossings
 -- A winding gorge with layered cliffs and two high crossings.
 for z = -21, 21 do
     local mid = math.floor(3 * math.sin((z-5)*0.22))

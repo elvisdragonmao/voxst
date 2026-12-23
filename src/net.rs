@@ -20,6 +20,7 @@ pub enum NetMsg {
 
 struct ServerGuard {
     child: Child,
+    shared: bool,
 }
 
 impl ServerGuard {
@@ -37,7 +38,10 @@ impl ServerGuard {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let mut guard = Self { child };
+        let mut guard = Self {
+            child,
+            shared: listen_ip != "127.0.0.1" && listen_ip != "localhost",
+        };
         // Wait for both TCP and UDP to bind. A new local world can use an
         // ephemeral port while the previous session stays alive.
         let stdout = guard.child.stdout.take().unwrap();
@@ -52,7 +56,14 @@ impl ServerGuard {
         let bound: u16 = ready
             .parse()
             .map_err(|_| io::Error::other("Invalid server port"))?;
-        let stream = TcpStream::connect(("127.0.0.1", bound))?;
+        let stream = TcpStream::connect((
+            if listen_ip == "0.0.0.0" {
+                "127.0.0.1"
+            } else {
+                listen_ip
+            },
+            bound,
+        ))?;
         Ok((guard, stream))
     }
 }
@@ -90,7 +101,7 @@ fn spawn_reader(stream: TcpStream) -> Receiver<NetMsg> {
                         && tx
                             .send(NetMsg::Join(
                                 id,
-                                player_name.to_string(),
+                                crate::profile::display_name(player_name),
                                 parts
                                     .next()
                                     .and_then(|s| s.parse().ok())
@@ -146,7 +157,10 @@ fn spawn_reader(stream: TcpStream) -> Receiver<NetMsg> {
                     if let Some((_, rest)) = line.split_once(' ')
                         && let Some((name, msg)) = rest.split_once(' ')
                         && tx
-                            .send(NetMsg::Chat(name.to_string(), msg.to_string()))
+                            .send(NetMsg::Chat(
+                                crate::profile::display_name(name),
+                                msg.to_string(),
+                            ))
                             .is_err()
                     {
                         return;
@@ -245,6 +259,29 @@ impl NetClient {
 
     pub fn owns_server(&self) -> bool {
         self.server_guard.is_some()
+    }
+
+    pub fn address_label(&self) -> String {
+        let Ok(peer) = self.stream.peer_addr() else {
+            return "Offline".into();
+        };
+        if let Some(guard) = &self.server_guard {
+            if !guard.shared {
+                return format!("Private {peer}  /  Enable Listen at title");
+            }
+            if peer.ip().is_loopback() {
+                // Route lookup only. UDP connect does not transmit a packet.
+                let local = UdpSocket::bind("0.0.0.0:0").and_then(|s| {
+                    s.connect("192.0.2.1:9")?;
+                    s.local_addr()
+                });
+                return match local {
+                    Ok(addr) => format!("Join  {}:{}", addr.ip(), peer.port()),
+                    Err(_) => format!("LAN IP unavailable  /  port {}", peer.port()),
+                };
+            }
+        }
+        format!("Server  {peer}")
     }
 
     pub fn my_id(&self) -> Option<u32> {

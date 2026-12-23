@@ -28,7 +28,7 @@ impl Camera {
     }
 
     pub fn orig(&self) -> DVec3 {
-        DVec3::new(self.pos.x, self.pos.y + 0.5, self.pos.z)
+        self.pos + DVec3::splat(0.5)
     }
 
     pub fn ray(&self, x: usize, y: usize) -> Ray {

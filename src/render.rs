@@ -104,7 +104,7 @@ pub fn render_scene(
                 b: (c.z * 255.0).round() as u8,
             };
             let start_x = sx.saturating_sub(unicode_width::UnicodeWidthStr::width(label) / 2);
-            fb.text(start_x, sy, label, color);
+            fb.text(start_x, sy.saturating_sub(1), label, color);
         }
     }
 }

@@ -18,7 +18,11 @@ impl Player {
     }
 
     pub fn aabb(&self) -> Aabb {
-        Aabb::new(self.pos - DVec3::Y, self.pos + DVec3::ONE)
+        Self::bounds(self.pos)
+    }
+
+    pub fn bounds(pos: DVec3) -> Aabb {
+        Aabb::new(pos - DVec3::Y, pos + DVec3::ONE)
     }
 }
 

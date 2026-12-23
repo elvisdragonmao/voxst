@@ -84,4 +84,12 @@ fn profile_changes_chat_and_released_colors_reach_other_players() {
     writeln!(next.get_mut(), "CHAT 你好 Voxst").unwrap();
     expect(&mut observer, "CHAT 夏天 你好 Voxst");
     expect(&mut next, "CHAT 夏天 你好 Voxst");
+
+    let mut duplicate = connect(port, "Sam");
+    expect(&mut observer, "JOIN 4 Sam%202 1");
+    writeln!(duplicate.get_mut(), "CHAT Hello").unwrap();
+    expect(&mut observer, "CHAT Sam%202 Hello");
+    writeln!(duplicate.get_mut(), "PROFILE 夏天 1").unwrap();
+    expect(&mut observer, "JOIN 4 夏天%202 1");
+    assert_eq!(voxst::profile::display_name("夏天%202"), "夏天 2");
 }

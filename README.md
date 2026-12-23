@@ -28,13 +28,15 @@ Use ↑ and ↓ to select, Enter to confirm, and Esc to go back. The game and me
 
 | Menu | Action |
 | --- | --- |
-| Local worlds | Open a save or press N to create one on a private local port. |
+| Local worlds | Choose **+ New world** at the top of the list or open a save. |
+| Listen | Toggle with Enter or ← / → before opening a local world. Off by default. |
 | Multiplayer | Enter an IPv4 address such as `192.168.1.20` or `192.168.1.20:46000`. |
 | Player | Type a new name, use ← and → to choose a color, then press Enter to save. |
-| Controls | Review the key bindings. Scroll with ↑ and ↓ on small screens. |
 | Quit | Exit Voxst. |
 
-Players are two blocks tall. Auto picks an unused color or the least-used of eight colors when all are taken. Manual selections can overlap. The game remembers your name and color in `world/saves/.profile`. Use the current server for live profile updates.
+The title screen renders the sky islands in ASCII. The HUD shows position (x,y,z), yaw, pitch, and the measured client frame rate. Press **?** or **F1** for help over the current world. Esc closes help before it leaves the world.
+
+Players are two blocks tall. The Player menu previews the avatar and name in the selected color. Duplicate names receive a temporary suffix in that room, such as `EM 2` or `EM 3`. Auto picks an unused color or the least-used of eight colors when all are taken. Manual selections can overlap. The game remembers your name and color in `world/saves/.profile`. Use the current server for live profile updates.
 
 ## Controls
 
@@ -46,7 +48,6 @@ Players are two blocks tall. Auto picks an unused color or the least-used of eig
 | 1–4 | Select dirt, grass, log, or planks |
 | - / = | Previous or next block |
 | C / X | Place against the targeted face or remove the targeted block |
-| M / N | Open local worlds, then create a world |
 | T | Open chat and history. Enter sends and Esc cancels. |
 | ↑ / ↓ or Page Up / Page Down | Scroll chat by one or six lines |
 | P | Edit your name and color |
@@ -54,7 +55,7 @@ Players are two blocks tall. Auto picks an unused color or the least-used of eig
 | Esc | Leave the current world and return to the main menu |
 | Q | Quit the game |
 
-Chat messages stay on screen for eight seconds. Press T to review the last 200 messages and join/leave notices from this connection. The input accepts up to 256 characters, including Chinese text and pasted text. Leaving the session clears history.
+Chat messages fade between six and eight seconds. Press T to review the last 200 messages and join/leave notices from this connection. The input accepts up to 256 characters, including Chinese text and pasted text. Leaving the session clears history.
 
 ## Build and run
 
@@ -69,7 +70,9 @@ Cargo builds the game (`voxst`), standalone server (`server`), and texture conve
 
 ## Multiplayer
 
-To host on a trusted LAN, start the standalone server. Use `127.0.0.1` instead of `0.0.0.0` to limit access to this computer.
+To host from the game, set **Listen** to **ON**, open a local world, and press **?**. Share the **Join** address including its assigned port. Guests enter that address under **Multiplayer**. Listen ON binds all IPv4 interfaces. Use it only on a trusted network. With Listen OFF the room is reachable only on this computer. Leaving the world closes the built-in server.
+
+For a room that stays online, start the standalone server. Use `127.0.0.1` instead of `0.0.0.0` to limit access to this computer.
 
 ```sh
 ./target/release/server --listen 0.0.0.0 --port 46000 --world world/saves/home.lua
@@ -85,7 +88,7 @@ Names use up to 24 non-whitespace characters. Allow both TCP and UDP on the same
 
 ## Worlds and saves
 
-Press **M → N** during play. Enter a name using 1–32 ASCII letters, digits, hyphens, or underscores. Select a terrain with ↑ and ↓, then press Enter. Existing names cannot be overwritten.
+Press Esc to return to the title screen, then select **Local worlds → + New world**. Enter a name using 1–32 ASCII letters, digits, hyphens, or underscores. Select a terrain with ↑ and ↓, then press Enter. Existing names cannot be overwritten.
 
 | Template | Landscape |
 | --- | --- |
@@ -95,7 +98,22 @@ Press **M → N** during play. Enter a name using 1–32 ASCII letters, digits, 
 | [Volcano](world/crater.lua) | A terraced crater with a southern pass and spiral steps. |
 | [Flat grassland](world/flat.lua) | An open 33 × 33 building plot. |
 
-Opening a different local world leaves the current server. If you host through the game, this closes the old room for everyone. Use a standalone server to keep a room running independently.
+### Custom terrain
+
+Save a trusted Lua file in `world/custom/`, for example `world/custom/island.lua`. Reopen **+ New world** to refresh the list without rebuilding. The first line supplies the display name. Without it the file stem is used. Git ignores this folder. The game copies the script into the new save before playing.
+
+```lua
+-- name: Pocket Island
+for z = -8, 8 do
+    for x = -8, 8 do
+        if x*x + z*z <= 64 then set(x, 0, z, 2) end
+    end
+end
+```
+
+`set(x, y, z, block)` uses 0 to remove a block, 1 for dirt, 2 for grass, 3 for logs, and 4 for planks.
+
+### Saves
 
 The first visit to Local worlds creates `world/saves/home.lua`. Each new save starts with a copy of its terrain script. The server appends edits to that save. Git ignores the entire save directory. Back it up to keep your worlds and profile. To import an older save, stop the old server and copy its `world.lua` to `world/saves/legacy.lua`. Only load trusted Lua files.
 
