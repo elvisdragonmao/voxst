@@ -101,6 +101,7 @@ struct Player {
     id: u32,
     seq: u32,
     name: String,
+    color: usize,
     pos: DVec3,
     yaw: f64,
     pitch: f64,
@@ -117,6 +118,7 @@ impl Player {
             id: 0,
             seq: 0,
             name: String::new(),
+            color: 0,
             pos: DVec3::new(slot as f64, 3.0, 5.0),
             yaw: 0.0,
             pitch: 0.0,
@@ -213,7 +215,14 @@ pub fn run(
             stream.set_nonblocking(false)?;
             stream.set_write_timeout(Some(Duration::from_secs(2)))?;
             let reader_stream = stream.try_clone()?;
-            players.insert(slot, Player::new(stream, slot));
+            let spawn = (0..16)
+                .find(|&x| {
+                    !players
+                        .values()
+                        .any(|p| p.pos.x.floor() == x as f64 && p.pos.z.floor() == 5.0)
+                })
+                .unwrap_or(0);
+            players.insert(slot, Player::new(stream, spawn));
 
             let tx = tx.clone();
             thread::spawn(move || {
@@ -279,22 +288,34 @@ pub fn run(
                     }
                 }
                 ClientEvent::Line(slot, line) => {
-                    let Some(p) = players.get_mut(&slot) else {
+                    let Some(p) = players.get(&slot) else {
                         continue;
                     };
-                    if !p.active {
-                        if let Some(name) = line.strip_prefix("HELLO ") {
-                            let name = name.split_whitespace().next().unwrap_or("Player");
+                    let joining = !p.active;
+                    let prefix = if joining { "HELLO " } else { "PROFILE " };
+                    if let Some(fields) = line.strip_prefix(prefix) {
+                        let profile = crate::profile::Profile::parse(fields);
+                        let color = crate::profile::allocate(
+                            profile.color,
+                            players
+                                .iter()
+                                .filter(|(s, other)| **s != slot && other.active && !other.dead)
+                                .map(|(_, other)| other.color),
+                        );
+                        let p = players.get_mut(&slot).unwrap();
+                        p.name = profile.name;
+                        p.color = color;
+                        if joining {
                             next_id += 1;
                             p.id = next_id;
-                            p.name = name.chars().take(24).collect();
                             p.active = true;
                             info!("player joined: id={} name={} slot={slot}", p.id, p.name);
-                            new_joins.push((slot, p.id, p.name.clone()));
+                            new_joins.push((slot, p.id, p.name.clone(), color));
                         } else {
-                            warn!("invalid handshake: slot={slot} line={line}");
-                            p.dead = true;
+                            outgoing.push((None, format!("JOIN {} {} {color}\n", p.id, p.name)));
                         }
+                    } else if joining {
+                        players.get_mut(&slot).unwrap().dead = true;
                     } else if let Some(rest) = line.strip_prefix("SET ") {
                         let mut parts = rest.split_whitespace();
                         if let (Some(Ok(x)), Some(Ok(y)), Some(Ok(z)), Some(Ok(blk))) = (
@@ -327,7 +348,7 @@ pub fn run(
             }
         }
 
-        for (slot, id, name) in new_joins {
+        for (slot, id, name, color) in new_joins {
             let mut welcome = format!("WELCOME {id} {}\n", port);
             for blk in scene.blocks() {
                 let p = blk.pos();
@@ -335,13 +356,16 @@ pub fn run(
             }
             for (&oslot, other) in &players {
                 if other.active && !other.dead && oslot != slot {
-                    welcome.push_str(&format!("JOIN {} {}\n", other.id, other.name));
+                    welcome.push_str(&format!(
+                        "JOIN {} {} {}\n",
+                        other.id, other.name, other.color
+                    ));
                 }
             }
             if let Some(p) = players.get_mut(&slot) {
                 p.send(&welcome);
             }
-            broadcast(&mut players, &format!("JOIN {id} {name}\n"), None);
+            broadcast(&mut players, &format!("JOIN {id} {name} {color}\n"), None);
         }
 
         for (skip, msg) in outgoing {

@@ -2,12 +2,10 @@ use crate::{
     net::NetClient,
     world::{self, SAVES, TERRAINS},
 };
+use crate::{profile::Profile, ui};
 use crossterm::{
-    cursor::MoveTo,
     event::{self, Event, KeyCode},
-    queue,
-    style::{Color, Print, ResetColor, SetForegroundColor},
-    terminal::{Clear, ClearType},
+    style::Color,
 };
 use std::{
     io::{self, Write},
@@ -16,11 +14,12 @@ use std::{
 
 pub fn open(
     out: &mut impl Write,
-    width: usize,
-    height: usize,
-    player: &str,
+    player: &Profile,
     current: Option<&Path>,
 ) -> io::Result<Option<(NetClient, PathBuf)>> {
+    if current.is_none() && !Path::new(world::HOME).exists() {
+        world::prepare(Path::new(world::HOME))?;
+    }
     let mut saves = world::saves()?;
     let mut selected = saves
         .iter()
@@ -31,39 +30,31 @@ pub fn open(
     let mut error = String::new();
     let mut terrain = 0;
     loop {
-        queue!(out, ResetColor, Clear(ClearType::All))?;
-        let x = width.saturating_sub(60) / 2;
+        let mut f = ui::backdrop()?;
+        let height = f.height().min(19);
+        let (x, top) = ui::card(&mut f, height, "");
+        let rows = height.saturating_sub(7).max(1);
         let mut line = |row: usize, text: &str, color| -> io::Result<()> {
-            if row < height {
-                let clipped: String = text
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(width.saturating_sub(x + 1))
-                    .collect();
-                queue!(
-                    out,
-                    MoveTo(x as u16, row as u16),
-                    SetForegroundColor(color),
-                    Print(clipped)
-                )?;
+            if color == Color::Yellow {
+                f.stripe(x, top + row, 54, ui::PANEL);
             }
+            f.text(x, top + row, text, color);
             Ok(())
         };
-        let rows = height.saturating_sub(7).max(1);
         let (count, index) = if creating {
-            line(0, "NEW WORLD", Color::Cyan)?;
+            line(0, "NEW WORLD", ui::ACCENT)?;
             line(1, &format!("Name: {name}_"), Color::White)?;
             (TERRAINS.len(), terrain)
         } else {
-            line(0, "LOCAL WORLDS     [N] New world", Color::Cyan)?;
+            line(0, "LOCAL WORLDS     [N] New world", ui::ACCENT)?;
             line(
                 1,
                 if current.is_some() {
                     "Switching closes the current hosted session."
                 } else {
-                    "Opening a local world leaves the server."
+                    "Choose a save or press N to create one."
                 },
-                Color::DarkGrey,
+                ui::MUTED,
             )?;
             (saves.len(), selected)
         };
@@ -98,9 +89,9 @@ pub fn open(
             } else {
                 "Up/Down select    Enter open     Esc resume"
             },
-            Color::Cyan,
+            ui::ACCENT,
         )?;
-        out.flush()?;
+        f.present(out)?;
         let Event::Key(key) = event::read()? else {
             continue;
         };

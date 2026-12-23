@@ -11,8 +11,8 @@ struct Args {
     #[arg(long, default_value_t = 46000)]
     port: u16,
 
-    #[arg(long, default_value = "Player")]
-    name: String,
+    #[arg(long)]
+    name: Option<String>,
 
     #[arg(long)]
     listen: Option<String>,
@@ -37,15 +37,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Voxst requires an interactive terminal. Run cargo run --release in Terminal.".into(),
         );
     }
-    let (width, height) = crossterm::terminal::size()?;
-
-    voxst::run(
-        width as usize,
-        height as usize,
-        &args.server,
-        args.port,
-        &args.name,
-        args.listen.as_deref(),
-        &args.world,
-    )
+    let mut profile = voxst::profile::Profile::load();
+    if let Some(name) = args.name {
+        profile.name = voxst::profile::Profile::parse(&name).name;
+    }
+    let direct = std::env::args_os().len() > 1;
+    let initial = if direct {
+        let net = voxst::net::NetClient::connect(
+            &args.server,
+            args.port,
+            &profile,
+            args.listen.as_deref(),
+            &args.world,
+        )?;
+        let path = net
+            .owns_server()
+            .then(|| voxst::world::prepare(args.world.as_ref()))
+            .transpose()?;
+        Some((net, path))
+    } else {
+        None
+    };
+    voxst::run(profile, initial)
 }
