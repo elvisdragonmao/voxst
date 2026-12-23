@@ -17,7 +17,7 @@ struct Args {
     #[arg(long)]
     listen: Option<String>,
 
-    #[arg(long, default_value = "world.lua")]
+    #[arg(long, default_value = voxst::world::HOME)]
     world: String,
 }
 
@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             args.listen.as_deref().unwrap(),
             args.port,
             args.world.as_ref(),
+            true,
         );
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {

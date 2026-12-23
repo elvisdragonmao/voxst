@@ -21,6 +21,8 @@ pub mod game;
 pub mod net;
 pub mod render;
 pub mod server;
+pub mod world;
+mod world_menu;
 
 use core::{Ray, Timer};
 use game::{Camera, Player, Scene, TextureLoader, block::NUM_BLOCKS};
@@ -205,13 +207,47 @@ pub fn run(
     let mut tex_loader = TextureLoader::new();
     tex_loader.load("assets/textures")?;
 
-    let mut net = NetClient::connect(server_ip, port, name, listen_ip, world)?;
+    let net = NetClient::connect(server_ip, port, name, listen_ip, world)?;
     let kb_enhanced = terminal::supports_keyboard_enhancement().unwrap_or(false);
     let clear_keys = !kb_enhanced;
 
     let mut stdout = io::stdout();
     let _term_guard = TerminalGuard::enter(&mut stdout, kb_enhanced)?;
 
+    let mut current = net
+        .owns_server()
+        .then(|| world::prepare(world.as_ref()))
+        .transpose()?;
+    let mut session = net;
+    loop {
+        let Some((next, path)) = play(
+            width,
+            height,
+            name,
+            session,
+            current.as_deref(),
+            clear_keys,
+            &tex_loader,
+            &mut stdout,
+        )?
+        else {
+            return Ok(());
+        };
+        session = next;
+        current = Some(path);
+    }
+}
+
+fn play(
+    width: usize,
+    height: usize,
+    name: &str,
+    mut net: NetClient,
+    current: Option<&std::path::Path>,
+    clear_keys: bool,
+    tex_loader: &TextureLoader,
+    stdout: &mut io::Stdout,
+) -> Result<Option<(NetClient, std::path::PathBuf)>, Box<dyn Error>> {
     let mut fb = Framebuffer::new(width, height);
     for y in 0..fb.height() {
         for x in 0..fb.width() {
@@ -258,6 +294,19 @@ pub fn run(
         while event::poll(Duration::ZERO)? {
             match event::read()? {
                 Event::Key(event) => {
+                    if !chat_open
+                        && event.kind.is_press()
+                        && matches!(event.code, KeyCode::Char('m' | 'M'))
+                    {
+                        keys.clear();
+                        net.send_input(0, cam.yaw, cam.pitch);
+                        if let Some(next) = world_menu::open(stdout, width, height, name, current)?
+                        {
+                            return Ok(Some(next));
+                        }
+                        timer.update();
+                        continue;
+                    }
                     let quit = handle_key_event(
                         &event,
                         &mut keys,
@@ -341,7 +390,7 @@ pub fn run(
                     push_chat(&mut chat_log, format!("[{}] {}", name, text));
                 }
                 NetMsg::Disconnected => {
-                    return Err(format!("Lost connection to the game server on port {port}").into());
+                    return Err("Lost connection to the game server".into());
                 }
             }
         }
@@ -408,10 +457,23 @@ pub fn run(
         }
 
         fb.write(width / 2, height / 2, '+', Color::White);
-        fb.present(&mut stdout)?;
+        if !chat_open && height > 1 {
+            let label = current
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .unwrap_or("Online");
+            for (x, c) in format!("[M] Worlds  /  {label}")
+                .chars()
+                .take(width)
+                .enumerate()
+            {
+                fb.write(x, height - 1, c, Color::Cyan);
+            }
+        }
+        fb.present(stdout)?;
 
         thread::sleep(Duration::from_millis(10));
     }
 
-    Ok(())
+    Ok(None)
 }

@@ -139,5 +139,3 @@ end
 set(0, 3, 4, 0)
 set(0, 2, 4, 0)
 set(0, 2, 4, 3)
-
--- Changes (auto-appended by server)
