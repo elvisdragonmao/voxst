@@ -3,7 +3,7 @@ set -eu
 
 if [ $# -lt 1 ]; then
     echo "Usage: $0 <server_bin> [room_count] [base_port] [listen_addr] [world_dir]" >&2
-    echo "Example: $0 ./server 3 46000 0.0.0.0 ./worlds" >&2
+    echo "Example: $0 ./server 3 46000 0.0.0.0 ./world/saves" >&2
     exit 1
 fi
 
@@ -11,7 +11,7 @@ BIN="$1"
 COUNT="${2:-3}"
 BASE_PORT="${3:-46000}"
 LISTEN="${4:-0.0.0.0}"
-WORLD_DIR="${5:-./worlds}"
+WORLD_DIR="${5:-./world/saves}"
 
 if [ ! -x "$BIN" ]; then
     echo "Error: '$BIN' does not exist or is not executable." >&2

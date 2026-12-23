@@ -23,7 +23,7 @@ struct ServerGuard {
 }
 
 impl ServerGuard {
-    fn spawn(listen_ip: &str, port: u16, world: &str) -> io::Result<Self> {
+    fn spawn(listen_ip: &str, port: u16, world: &str) -> io::Result<(Self, TcpStream)> {
         let child = Command::new(std::env::current_exe()?)
             .arg("--server-mode")
             .args([
@@ -34,10 +34,26 @@ impl ServerGuard {
                 "--world",
                 world,
             ])
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        Ok(Self { child })
+        let mut guard = Self { child };
+        // Wait for both TCP and UDP to bind. A new local world can use an
+        // ephemeral port while the previous session stays alive.
+        let stdout = guard.child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(BufReader::new(stdout).lines().next());
+        });
+        let ready = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| io::Error::other("Server startup timed out"))?
+            .ok_or_else(|| io::Error::other("Cannot open world. Check save, lock or port."))??;
+        let bound: u16 = ready
+            .parse()
+            .map_err(|_| io::Error::other("Invalid server port"))?;
+        let stream = TcpStream::connect(("127.0.0.1", bound))?;
+        Ok((guard, stream))
     }
 }
 
@@ -48,22 +64,9 @@ impl Drop for ServerGuard {
     }
 }
 
-fn connect_with_retry(addr: &str, max_attempts: u32) -> io::Result<TcpStream> {
-    let mut last_err = None;
-    for _ in 0..max_attempts {
-        match TcpStream::connect(addr) {
-            Ok(s) => return Ok(s),
-            Err(e) => {
-                last_err = Some(e);
-                thread::sleep(Duration::from_millis(50));
-            }
-        }
-    }
-    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "connect failed")))
-}
-
 fn spawn_reader(stream: TcpStream) -> Receiver<NetMsg> {
-    let (tx, rx) = mpsc::channel();
+    // Bound queued updates while the world picker is waiting for input.
+    let (tx, rx) = mpsc::sync_channel(8192);
     thread::spawn(move || {
         let reader = BufReader::new(stream);
         for line in reader.lines() {
@@ -155,7 +158,14 @@ pub struct NetClient {
     my_id: Option<u32>,
     udp_connected: bool,
     seq: u32,
-    _server_guard: Option<ServerGuard>,
+    server_guard: Option<ServerGuard>,
+}
+
+impl Drop for NetClient {
+    fn drop(&mut self) {
+        // Wake the reader even if the previous server is still running.
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 impl NetClient {
@@ -167,9 +177,7 @@ impl NetClient {
         world: &str,
     ) -> io::Result<Self> {
         let (target_ip, server_guard, mut stream) = if let Some(listen) = listen_ip {
-            let guard = ServerGuard::spawn(listen, port, world)?;
-            let connect_addr = format!("127.0.0.1:{}", port);
-            let s = connect_with_retry(&connect_addr, 20)?;
+            let (guard, s) = ServerGuard::spawn(listen, port, world)?;
             ("127.0.0.1".to_string(), Some(guard), s)
         } else {
             let addr = format!("{}:{}", server_ip, port);
@@ -177,8 +185,7 @@ impl NetClient {
                 match TcpStream::connect(&addr) {
                     Ok(s) => (None, s),
                     Err(_) => {
-                        let guard = ServerGuard::spawn("127.0.0.1", port, world)?;
-                        let s = connect_with_retry(&addr, 20)?;
+                        let (guard, s) = ServerGuard::spawn("127.0.0.1", port, world)?;
                         (Some(guard), s)
                     }
                 }
@@ -200,8 +207,12 @@ impl NetClient {
             my_id: None,
             udp_connected: false,
             seq: 0,
-            _server_guard: server_guard,
+            server_guard: server_guard,
         })
+    }
+
+    pub fn owns_server(&self) -> bool {
+        self.server_guard.is_some()
     }
 
     pub fn my_id(&self) -> Option<u32> {

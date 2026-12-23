@@ -20,25 +20,6 @@ const INPUT_TIMEOUT: Duration = Duration::from_millis(250);
 const MIN_BOUND: IVec3 = IVec3::new(-32, -8, -32);
 const MAX_BOUND: IVec3 = IVec3::new(31, 23, 31);
 
-const DEFAULT_WORLD_LUA: &str = r#"-- World generator
-for z = -16, 16 do
-    for x = -16, 16 do
-        set(x, 0, z, 2)
-    end
-end
-for y = 1, 5 do
-    set(0, y, 0, 3)
-end
-for i = -2, 2 do
-    set(i, 1, -2, 4)
-    set(i, 1, 2, 4)
-    set(-2, 1, i, 4)
-    set(2, 1, i, 4)
-end
-
--- Changes (auto-appended by server)
-"#;
-
 enum ClientEvent {
     Line(usize, String),
     Disconnected(usize),
@@ -56,11 +37,14 @@ fn load_world(path: &Path, scene: &mut Scene) -> Result<File, Box<dyn std::error
     }
 
     if !path.exists() {
-        let mut f = File::create(path)?;
-        f.write_all(DEFAULT_WORLD_LUA.as_bytes())?;
+        let mut f = File::create_new(path)?;
+        f.write_all(include_bytes!("../world/flat.lua"))?;
         f.flush()?;
     }
 
+    let file = OpenOptions::new().append(true).open(path)?;
+    file.try_lock()
+        .map_err(|e| io::Error::other(format!("Cannot lock {}: {e}", path.display())))?;
     let script = fs::read_to_string(path)?;
     let lua = Lua::new();
     let changes = Rc::new(RefCell::new(Vec::<(IVec3, usize)>::new()));
@@ -93,7 +77,6 @@ fn load_world(path: &Path, scene: &mut Scene) -> Result<File, Box<dyn std::error
         }
     }
 
-    let file = OpenOptions::new().create(true).append(true).open(path)?;
     Ok(file)
 }
 
@@ -189,18 +172,28 @@ fn broadcast(players: &mut HashMap<usize, Player>, msg: &str, skip: Option<usize
     }
 }
 
-pub fn run(listen: &str, port: u16, world: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    listen: &str,
+    port: u16,
+    world: &Path,
+    report_port: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let mut scene = Scene::new();
-    let mut save_file = load_world(world, &mut scene)?;
+    let world = crate::world::prepare(world)?;
+    let mut save_file = load_world(&world, &mut scene)?;
     info!("loaded world from {}", world.display());
 
     let listener = TcpListener::bind((listen, port))?;
+    let port = listener.local_addr()?.port();
     listener.set_nonblocking(true)?;
     let udp = UdpSocket::bind((listen, port))?;
     udp.set_nonblocking(true)?;
 
+    if report_port {
+        println!("{port}");
+    }
     info!("server started on {} (TCP/UDP {})", listen, port);
 
     let (tx, rx) = mpsc::channel::<ClientEvent>();
@@ -311,14 +304,15 @@ pub fn run(listen: &str, port: u16, world: &Path) -> Result<(), Box<dyn std::err
                             parts.next().map(str::parse::<usize>),
                         ) {
                             let pos = IVec3::new(x, y, z);
-                            if in_bounds(pos) && blk <= 4 {
+                            if in_bounds(pos) && blk <= 4 && scene.exists(pos) == (blk == 0) {
+                                if let Err(e) = append_set(&mut save_file, x, y, z, blk) {
+                                    warn!("failed to append world save: {e}");
+                                    continue;
+                                }
                                 if blk == 0 {
                                     scene.remove(pos);
                                 } else {
                                     scene.try_insert(Block::new(blk - 1, pos));
-                                }
-                                if let Err(e) = append_set(&mut save_file, x, y, z, blk) {
-                                    warn!("failed to append world save: {e}");
                                 }
                                 outgoing.push((None, format!("SET {x} {y} {z} {blk}\n")));
                             }
@@ -399,5 +393,50 @@ pub fn run(listen: &str, port: u16, world: &Path) -> Result<(), Box<dyn std::err
         }
 
         thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{TERRAINS, create};
+    use std::collections::HashSet;
+
+    #[test]
+    fn terrain_copies_load_independently() {
+        let dir = std::env::temp_dir().join(format!("voxst-terrain-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut shapes = HashSet::new();
+        for &(terrain, _) in TERRAINS {
+            let path = create(&dir, terrain, terrain).unwrap();
+            let source = format!("world/{terrain}.lua");
+            let original = fs::read(&source).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), original);
+            let mut scene = Scene::new();
+            let mut file = load_world(&path, &mut scene).unwrap();
+            assert!(!is_blocked(&scene, DVec3::new(0., 3., 5.)), "{terrain}");
+            let shape: Vec<_> = scene.blocks().map(|b| (b.pos(), b.idx())).collect();
+            assert!(!shape.is_empty() && shapes.insert(shape), "{terrain}");
+            assert!(load_world(&path, &mut Scene::new()).is_err());
+            append_set(&mut file, 30, 20, 30, 2).unwrap();
+            drop(file);
+            assert_eq!(
+                create(&dir, terrain, terrain).unwrap_err().kind(),
+                io::ErrorKind::AlreadyExists
+            );
+            let mut reloaded = Scene::new();
+            load_world(&path, &mut reloaded).unwrap();
+            assert!(reloaded.exists(IVec3::new(30, 20, 30)));
+            assert_eq!(fs::read(&source).unwrap(), original);
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn reject_invalid_save_names() {
+        for name in ["", "..", "../cabin", "a/b", "a.lua", &"a".repeat(33)] {
+            assert!(create(Path::new("."), name, "flat").is_err());
+        }
     }
 }
