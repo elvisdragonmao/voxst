@@ -25,7 +25,6 @@ pub fn terrain_name<'a>(script: &'a str, fallback: &'a str) -> &'a str {
         .unwrap_or(fallback)
 }
 
-// Read metadata without executing user scripts in the client.
 pub fn templates() -> io::Result<Vec<(String, String)>> {
     let mut result: Vec<_> = TERRAINS
         .iter()
@@ -45,9 +44,12 @@ pub fn create(dir: &Path, name: &str, script: &str) -> io::Result<PathBuf> {
         || name.len() > 32
         || !name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b' '))
+        || name.trim() != name
     {
-        return Err(io::Error::other("Use 1-32 letters, numbers, - or _"));
+        return Err(io::Error::other(
+            "Use 1-32 letters, numbers, spaces, - or _",
+        ));
     }
     let path = dir.join(format!("{name}.lua"));
     fs::create_dir_all(dir)?;
@@ -67,7 +69,14 @@ pub fn create(dir: &Path, name: &str, script: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-// Preserve custom --world paths while redirecting bundled examples to saves.
+pub fn default_name(dir: &Path) -> String {
+    let base = "New World";
+    std::iter::once(base.to_owned())
+        .chain((2..).map(|n| format!("{base} {n}")))
+        .find(|name| !dir.join(format!("{name}.lua")).exists())
+        .unwrap()
+}
+
 pub fn prepare(path: &Path) -> io::Result<PathBuf> {
     let path = if path == Path::new("world.lua") {
         Path::new(HOME)
@@ -135,4 +144,16 @@ fn template_titles_come_from_lua_comments() {
     }
     assert_eq!(terrain_name("-- name: 山谷\nset(0,0,0,2)", "test"), "山谷");
     assert_eq!(terrain_name("-- no metadata", "test"), "test");
+}
+
+#[test]
+fn default_names_skip_existing_saves() {
+    let dir = std::env::temp_dir().join(format!("voxst-names-{}", std::process::id()));
+    for expected in ["New World", "New World 2", "New World 3"] {
+        let name = default_name(&dir);
+        assert_eq!(name, expected);
+        create(&dir, &name, "").unwrap();
+    }
+    assert!(create(&dir, " padded", "").is_err());
+    fs::remove_dir_all(&dir).unwrap();
 }

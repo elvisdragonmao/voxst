@@ -1,5 +1,4 @@
 -- name: Sky islands and a timber bridge
--- Islands narrow to stone-like tips beneath the grass.
 local function island(cx, cy, cz, r)
     for x = -r, r do
         for z = -r, r do
@@ -25,7 +24,6 @@ for z = -3, 1 do
         for _, x in ipairs({-1, 1}) do set(x, 2, z, 3) end
     end
 end
--- A lookout with an open arch facing the bridge.
 for y = 2, 6 do
     set(-2, y, -9, 3)
     set(2, y, -9, 3)

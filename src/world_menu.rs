@@ -3,17 +3,22 @@ use crate::{
     world::{self, SAVES},
 };
 use crate::{profile::Profile, ui};
-use crossterm::{
-    event::{self, Event, KeyCode},
-    style::Color,
-};
+use crossterm::{event::KeyCode, style::Color};
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Saves,
+    Terrain,
+    Name,
+}
+
 pub fn open(
     out: &mut impl Write,
+    bg: &mut ui::Backdrop,
     player: &Profile,
     listen: bool,
 ) -> io::Result<Option<(NetClient, PathBuf)>> {
@@ -23,143 +28,134 @@ pub fn open(
     let mut saves = world::saves()?;
     let mut selected = 0usize;
     let mut templates: Vec<(String, String)> = Vec::new();
-    let mut creating = false;
-    let mut name = String::new();
-    let mut error = String::new();
     let mut terrain = 0;
+    let mut step = Step::Saves;
+    let mut name = String::new();
+    let mut replace = true;
+    let mut error = String::new();
     loop {
-        let mut f = ui::backdrop()?;
+        let mut f = bg.frame()?;
         let height = f.height().min(19);
         let (x, top) = ui::card(&mut f, height, "");
         let rows = height.saturating_sub(7).max(1);
-        let mut line = |row: usize, text: &str, color| -> io::Result<()> {
-            if color == Color::Yellow {
-                f.stripe(x, top + row, 54, ui::PANEL);
-            }
-            f.text(x, top + row, text, color);
-            Ok(())
-        };
-        let (count, index) = if creating {
-            line(0, "NEW WORLD", ui::ACCENT)?;
-            line(1, &format!("Name: {name}_"), Color::White)?;
-            (templates.len(), terrain)
-        } else {
-            line(0, "LOCAL WORLDS", ui::ACCENT)?;
-            line(
-                1,
+        let (title, detail, items, index) = match step {
+            Step::Saves => (
+                "LOCAL WORLDS",
                 if listen {
                     "Listen ON   /   LAN hosting"
                 } else {
                     "Listen OFF   /   Private"
                 },
-                ui::MUTED,
-            )?;
-            (saves.len() + 1, selected)
+                std::iter::once("+ New world".to_owned())
+                    .chain(
+                        saves
+                            .iter()
+                            .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned()),
+                    )
+                    .collect(),
+                selected,
+            ),
+            Step::Terrain => (
+                "NEW WORLD",
+                "Choose a terrain",
+                templates.iter().map(|t| t.0.clone()).collect::<Vec<_>>(),
+                terrain,
+            ),
+            Step::Name => ("NEW WORLD", templates[terrain].0.as_str(), Vec::new(), 0),
         };
+        f.text(x, top, title, ui::ACCENT);
+        f.text(x, top + 1, detail, ui::MUTED);
         let first = (index + 1).saturating_sub(rows);
-        for i in first..count.min(first + rows) {
-            let label = if creating {
-                templates[i].0.clone()
-            } else if i == 0 {
-                "+ New world".to_owned()
+        for (i, label) in items.iter().enumerate().skip(first).take(rows) {
+            let y = top + 3 + i - first;
+            if i == index {
+                f.stripe(x, y, 54, ui::PANEL);
+                f.text(x, y, &format!("> {label}"), Color::Yellow);
             } else {
-                saves[i - 1]
-                    .file_stem()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            let (prefix, color) = if i == index {
-                ("> ", Color::Yellow)
-            } else {
-                ("  ", Color::White)
-            };
-            line(3 + i - first, &format!("{prefix}{label}"), color)?;
+                f.text(x, y, &format!("  {label}"), Color::White);
+            }
         }
-        line(rows + 3, &error, Color::Red)?;
-        line(
-            rows + 4,
-            if creating {
-                "Up/Down terrain   Enter create   Esc back"
-            } else {
-                "Up/Down select    Enter open     Esc back"
-            },
-            ui::ACCENT,
-        )?;
+        if step == Step::Name {
+            let color = if replace { ui::GOLD } else { ui::LIGHT };
+            f.text(x, top + 3, &format!("Name  {name}_"), color);
+        }
+        f.text(x, top + rows + 3, &error, Color::Red);
+        let hint = match step {
+            Step::Saves => "Up/Down or j/k   Enter open   Esc back",
+            Step::Terrain => "Up/Down or j/k   Enter next   Esc back",
+            Step::Name => "Type name   Enter create   Esc back",
+        };
+        f.text(x, top + rows + 4, hint, ui::ACCENT);
         f.present(out)?;
-        let Event::Key(key) = event::read()? else {
-            continue;
-        };
-        if key.kind.is_release() {
-            continue;
+
+        let key = ui::key()?;
+        if key != KeyCode::Null {
+            error.clear();
         }
-        let cursor = if creating {
-            &mut terrain
-        } else {
-            &mut selected
-        };
-        error.clear();
-        match key.code {
-            KeyCode::Esc if creating => {
-                name.clear();
-                terrain = 0;
-                creating = false;
-            }
-            KeyCode::Esc => return Ok(None),
-            KeyCode::Up | KeyCode::Down | KeyCode::Enter if count == 0 => {}
-            KeyCode::Up => *cursor = (index + count - 1) % count,
-            KeyCode::Down => *cursor = (index + 1) % count,
-            KeyCode::Enter if !creating && selected == 0 => match world::templates() {
-                Ok(list) => {
-                    templates = list;
-                    creating = true;
-                    terrain = 0;
+        if step == Step::Name {
+            match key {
+                KeyCode::Esc => step = Step::Terrain,
+                KeyCode::Backspace => {
+                    name.pop();
+                    replace = false;
                 }
-                Err(e) => error = e.to_string(),
-            },
-            KeyCode::Backspace if creating => {
-                name.pop();
-            }
-            KeyCode::Char(c)
-                if creating
-                    && name.len() < 32
-                    && (c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
-            {
-                name.push(c)
-            }
-            KeyCode::Enter => {
-                let path = if creating {
-                    match world::create(Path::new(SAVES), &name, &templates[terrain].1) {
+                KeyCode::Char(c) if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ') => {
+                    if replace {
+                        name.clear();
+                        replace = false;
+                    }
+                    if name.len() < 32 {
+                        name.push(c);
+                    }
+                }
+                KeyCode::Enter => {
+                    match world::create(Path::new(SAVES), name.trim(), &templates[terrain].1) {
                         Ok(path) => {
                             saves.push(path.clone());
                             selected = saves.len();
-                            creating = false;
-                            name.clear();
-                            path
+                            step = Step::Saves;
+                            match start(player, listen, &path) {
+                                Ok(net) => return Ok(Some((net, path))),
+                                Err(e) => error = e.to_string(),
+                            }
                         }
-                        Err(e) => {
-                            error = if e.kind() == io::ErrorKind::AlreadyExists {
-                                "Name already in use".into()
-                            } else {
-                                e.to_string()
-                            };
-                            continue;
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                            error = "Name already in use".into();
                         }
+                        Err(e) => error = e.to_string(),
                     }
-                } else {
-                    saves[selected - 1].clone()
-                };
-                let Some(file) = path.to_str() else {
-                    error = "Invalid filename".into();
-                    continue;
-                };
-                match NetClient::connect(
-                    "127.0.0.1",
-                    0,
-                    player,
-                    Some(if listen { "0.0.0.0" } else { "127.0.0.1" }),
-                    file,
-                ) {
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let count = items.len();
+        let cursor = if step == Step::Saves {
+            &mut selected
+        } else {
+            &mut terrain
+        };
+        match ui::nav(key) {
+            KeyCode::Up => *cursor = (index + count - 1) % count,
+            KeyCode::Down => *cursor = (index + 1) % count,
+            KeyCode::Esc if step == Step::Terrain => step = Step::Saves,
+            KeyCode::Esc => return Ok(None),
+            KeyCode::Enter if step == Step::Terrain => {
+                name = world::default_name(Path::new(SAVES));
+                replace = true;
+                step = Step::Name;
+            }
+            KeyCode::Enter if selected == 0 => match world::templates() {
+                Ok(list) => {
+                    templates = list;
+                    terrain = 0;
+                    step = Step::Terrain;
+                }
+                Err(e) => error = e.to_string(),
+            },
+            KeyCode::Enter => {
+                let path = saves[selected - 1].clone();
+                match start(player, listen, &path) {
                     Ok(net) => return Ok(Some((net, path))),
                     Err(e) => error = e.to_string(),
                 }
@@ -167,4 +163,11 @@ pub fn open(
             _ => {}
         }
     }
+}
+
+fn start(player: &Profile, listen: bool, path: &Path) -> io::Result<NetClient> {
+    let file = path
+        .to_str()
+        .ok_or_else(|| io::Error::other("Invalid filename"))?;
+    NetClient::host(player, listen, file)
 }

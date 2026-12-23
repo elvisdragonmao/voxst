@@ -1,5 +1,4 @@
 -- name: Volcano and spiral staircase
--- Terraced caldera with a southern pass and a spiral of stepping stones.
 for x = -19, 19 do
     for z = -19, 19 do
         local r = math.sqrt(x*x + z*z)

@@ -30,20 +30,23 @@ Use ↑ and ↓ to select, Enter to confirm, and Esc to go back. The game and me
 | --- | --- |
 | Local worlds | Choose **+ New world** at the top of the list or open a save. |
 | Listen | Toggle with Enter or ← / → before opening a local world. Off by default. |
-| Multiplayer | Enter an IPv4 address such as `192.168.1.20` or `192.168.1.20:46000`. |
-| Player | Type a new name, use ← and → to choose a color, then press Enter to save. |
+| Multiplayer | Enter an IPv4 address such as `192.168.1.20` or `192.168.1.20:46000`. The last five servers you joined are listed. Use ↑ and ↓ to pick one, or type to replace it. |
+| Player | Type a new name, use ← and → to choose a color, then press Enter to save. Tab moves to the color field, where H and L also work. |
 | Quit | Exit Voxst. |
 
-The title screen renders the sky islands in ASCII. The HUD shows position (x,y,z), yaw, pitch, and the measured client frame rate. Press **?** or **F1** for help over the current world. Esc closes help before it leaves the world.
+The title screen and its menus render the sky islands in ASCII. Recent servers are stored in `world/saves/.servers`. The HUD shows position (x,y,z), yaw, pitch, and the measured client frame rate. Press **?** or **F1** for help over the current world. Esc closes help before it leaves the world.
 
-Players are two blocks tall. The Player menu previews the avatar and name in the selected color. Duplicate names receive a temporary suffix in that room, such as `EM 2` or `EM 3`. Auto picks an unused color or the least-used of eight colors when all are taken. Manual selections can overlap. The game remembers your name and color in `world/saves/.profile`. Use the current server for live profile updates.
+Menus also accept H / J / K / L as arrow keys, except while you type a name or a chat message.
+
+Players are 0.6 blocks wide and 1.8 tall, so they fit through a one-block doorway. Walking into the edge of an opening within half a block guides you into it. The Player menu previews the avatar and name in the selected color. Duplicate names receive a temporary suffix in that room, such as `EM 2` or `EM 3`. Auto picks an unused color or the least-used of eight colors when all are taken. Manual selections can overlap. The game remembers your name and color in `world/saves/.profile`. Use the current server for live profile updates.
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | W / A / S / D | Move forward, left, backward, or right |
-| Space / `'` | Fly up or down |
+| Space | Fly up |
+| Shift / `'` | Fly down. See [Terminal compatibility](#terminal-compatibility) for Shift support. |
 | H / J / K / L | Look left, down, up, or right |
 | 1–4 | Select dirt, grass, log, or planks |
 | - / = | Previous or next block |
@@ -70,7 +73,7 @@ Cargo builds the game (`voxst`), standalone server (`server`), and texture conve
 
 ## Multiplayer
 
-To host from the game, set **Listen** to **ON**, open a local world, and press **?**. Share the **Join** address including its assigned port. Guests enter that address under **Multiplayer**. Listen ON binds all IPv4 interfaces. Use it only on a trusted network. With Listen OFF the room is reachable only on this computer. Leaving the world closes the built-in server.
+To host from the game, set **Listen** to **ON**, open a local world, and press **?**. Share the **Join** address. It uses port 46000, or an assigned port when 46000 is taken. Guests enter that address under **Multiplayer**. Listen ON binds all IPv4 interfaces. Use it only on a trusted network. With Listen OFF the room is reachable only on this computer. Leaving the world closes the built-in server.
 
 For a room that stays online, start the standalone server. Use `127.0.0.1` instead of `0.0.0.0` to limit access to this computer.
 
@@ -88,7 +91,7 @@ Names use up to 24 non-whitespace characters. Allow both TCP and UDP on the same
 
 ## Worlds and saves
 
-Press Esc to return to the title screen, then select **Local worlds → + New world**. Enter a name using 1–32 ASCII letters, digits, hyphens, or underscores. Select a terrain with ↑ and ↓, then press Enter. Existing names cannot be overwritten.
+Press Esc to return to the title screen, then select **Local worlds → + New world**. Select a terrain with ↑ and ↓, press Enter, then keep the suggested name (`New World`, `New World 2`, …) or type your own using 1–32 ASCII letters, digits, spaces, hyphens, or underscores. Existing names cannot be overwritten.
 
 | Template | Landscape |
 | --- | --- |
@@ -136,7 +139,9 @@ Join the second room with `./target/release/voxst --port 46001`. Press Ctrl+C in
 
 Use a true-color terminal, preferably at least 80 × 24. Voxst uses the reported pixel dimensions for projection when available and falls back to a 10 × 22 cell ratio.
 
-- **Ghostty, Kitty, and iTerm2** — Voxst probes keyboard support at startup. If supported, gameplay tracks key presses and releases. Menus and chat use normal text input. Focus loss clears movement when the terminal reports it.
+- **Ghostty, Kitty, and iTerm2** — Voxst probes keyboard support at startup. If supported, gameplay tracks key presses and releases. Menus and chat use normal text input. Focus loss clears movement when the terminal reports it. The last line of the help panel shows whether the keyboard mode is Full or Basic.
+- **iTerm2** — If help shows Basic, enable **Settings → Profiles → Keys → General → Apps can change how keys are reported**.
+- **Shift to fly down** — Full mode reports Shift on its own. In Basic mode Shift only works together with a movement or look key, so use `'` to descend straight down.
 - **Stuck keys or remote sessions** — Try `VOXST_KEYBOARD=legacy ./target/release/voxst`. This skips negotiation and holds movement and look keys for 90 ms per input. A long system key-repeat delay can still cause a pause before repeats start.
 
 ## Troubleshooting

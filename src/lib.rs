@@ -1,8 +1,8 @@
 use crossterm::{
     cursor,
     event::{
-        self, Event, KeyCode, KeyEvent, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-        PushKeyboardEnhancementFlags,
+        self, Event, KeyCode, KeyEvent, KeyModifiers, KeyboardEnhancementFlags, ModifierKeyCode,
+        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
     style::{Color, SetBackgroundColor, SetForegroundColor},
@@ -21,6 +21,7 @@ pub mod core;
 pub mod game;
 pub mod net;
 pub mod profile;
+mod recent;
 pub mod render;
 pub mod server;
 mod ui;
@@ -54,8 +55,6 @@ impl TerminalGuard {
         Ok(guard)
     }
 
-    // Request release events for printable movement keys only during play.
-    // Chat, name entry and menus use the terminal's normal text input.
     fn set_game_keys(&mut self, stdout: &mut io::Stdout, enable: bool) -> io::Result<()> {
         if !self.enhanced || enable == self.game_keys {
             return Ok(());
@@ -98,9 +97,10 @@ impl Drop for TerminalGuard {
 }
 
 type HeldKeys = HashMap<char, Instant>;
+const MOTION_KEYS: &str = "wasd hjkl'";
+const SHIFT: char = '\u{1}';
 
 fn expire_legacy_keys(keys: &mut HeldKeys, now: Instant) {
-    // Bridge adjacent repeats without keeping movement latched indefinitely.
     keys.retain(|_, last| now.duration_since(*last) < Duration::from_millis(90));
 }
 
@@ -122,11 +122,40 @@ fn calc_move_mask(keys: &HeldKeys, chat_open: bool) -> u8 {
         if keys.contains_key(&' ') {
             move_mask |= 0x10;
         }
-        if keys.contains_key(&'\'') {
+        if keys.contains_key(&'\'') || keys.contains_key(&SHIFT) {
             move_mask |= 0x20;
         }
     }
     move_mask
+}
+
+fn base_key(c: char) -> char {
+    if c == '"' {
+        '\''
+    } else {
+        c.to_ascii_lowercase()
+    }
+}
+
+fn track_shift(event: &KeyEvent, keys: &mut HeldKeys) {
+    let held = match event.code {
+        KeyCode::Modifier(ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift) => {
+            !event.kind.is_release()
+        }
+        KeyCode::Char(c) if MOTION_KEYS.contains(base_key(c)) => {
+            let shift = event.modifiers.contains(KeyModifiers::SHIFT);
+            if shift && event.kind.is_release() {
+                return;
+            }
+            shift
+        }
+        _ => return,
+    };
+    if held {
+        keys.insert(SHIFT, Instant::now());
+    } else {
+        keys.remove(&SHIFT);
+    }
 }
 
 fn handle_key_event(
@@ -142,7 +171,8 @@ fn handle_key_event(
         chat.key(*event, net);
         return false;
     }
-    if let Some(c) = event.code.as_char().map(|c| c.to_ascii_lowercase()) {
+    track_shift(event, keys);
+    if let Some(c) = event.code.as_char().map(base_key) {
         if event.kind.is_press() {
             match c {
                 'q' => return true,
@@ -186,7 +216,7 @@ fn handle_key_event(
         }
         if event.kind.is_release() {
             keys.remove(&c);
-        } else if "wasd hjkl'".contains(c) {
+        } else if MOTION_KEYS.contains(c) {
             keys.insert(c, Instant::now());
         }
     }
@@ -209,7 +239,13 @@ pub fn run(
         term_guard.set_game_keys(&mut stdout, false)?;
         let (net, path) = match session.take() {
             Some(s) => s,
-            None => match ui::lobby(&mut stdout, &mut profile, &mut listen, &tex_loader)? {
+            None => match ui::lobby(
+                &mut stdout,
+                &mut profile,
+                &mut listen,
+                &tex_loader,
+                kb_enhanced,
+            )? {
                 Some(s) => s,
                 None => return Ok(()),
             },
@@ -311,14 +347,14 @@ fn play(
                 Event::Key(event) => {
                     let mut event = event;
                     if event.code == KeyCode::Char('/')
-                        && event.modifiers.contains(event::KeyModifiers::SHIFT)
+                        && event.modifiers.contains(KeyModifiers::SHIFT)
                         && !chat.open
                     {
                         event.code = KeyCode::Char('?');
                     }
                     if let Some(offset) = &mut help_offset {
                         if !event.kind.is_release() {
-                            match event.code {
+                            match ui::nav(event.code) {
                                 KeyCode::Down => *offset += 1,
                                 KeyCode::Up => *offset = offset.saturating_sub(1),
                                 KeyCode::Esc | KeyCode::Char('?') | KeyCode::F(1) => {
@@ -349,7 +385,13 @@ fn play(
                                     let assigned = mine
                                         .and_then(|id| player_names.get(&(id as usize)))
                                         .map(String::as_str);
-                                    if ui::edit(stdout, profile, auto, assigned)? {
+                                    let mut bg = ui::Backdrop::new(
+                                        &scene,
+                                        &player_names,
+                                        tex_loader,
+                                        (cam.pos, cam.yaw, cam.pitch),
+                                    );
+                                    if ui::edit(stdout, &mut bg, profile, auto, assigned)? {
                                         net.profile(profile)?;
                                     }
                                     term_guard.set_game_keys(stdout, true)?;
@@ -478,7 +520,6 @@ fn play(
 
         if has_initial_pos {
             let next = cam.pos.lerp(target_pos, (timer.delta() * 20.0).min(1.0));
-            // Interpolation across a corner can cut through a block.
             cam.pos = if server::is_blocked(&scene, next) {
                 target_pos
             } else {
@@ -574,7 +615,7 @@ fn play(
         }
         chat.draw(&mut fb);
         if let Some(offset) = &mut help_offset {
-            ui::help(&mut fb, &address, offset);
+            ui::help(&mut fb, &address, term_guard.enhanced, offset);
         }
         fb.present(stdout)?;
         frames += 1;
@@ -591,4 +632,20 @@ fn legacy_motion_expires_independently_of_frame_rate() {
     assert_eq!(calc_move_mask(&keys, false), 8);
     expire_legacy_keys(&mut keys, t + Duration::from_millis(150));
     assert_eq!(calc_move_mask(&keys, false), 0);
+}
+
+#[test]
+fn shift_descends_alone_or_with_a_letter() {
+    use crossterm::event::KeyEventKind::{Press, Release};
+    let mut keys = HeldKeys::new();
+    let mut send = |code, modifiers, kind| {
+        track_shift(&KeyEvent::new_with_kind(code, modifiers, kind), &mut keys);
+        calc_move_mask(&keys, false)
+    };
+    let shift = KeyCode::Modifier(ModifierKeyCode::LeftShift);
+    assert_eq!(send(shift, KeyModifiers::SHIFT, Press), 0x20);
+    assert_eq!(send(KeyCode::Char('W'), KeyModifiers::SHIFT, Release), 0x20);
+    assert_eq!(send(shift, KeyModifiers::SHIFT, Release), 0);
+    assert_eq!(send(KeyCode::Char('W'), KeyModifiers::SHIFT, Press), 0x20);
+    assert_eq!(send(KeyCode::Char('w'), KeyModifiers::NONE, Press), 0);
 }

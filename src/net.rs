@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+pub const DEFAULT_PORT: u16 = 46000;
+
 pub enum NetMsg {
     Welcome(u32, u16),
     Join(u32, String, usize),
@@ -42,8 +44,6 @@ impl ServerGuard {
             child,
             shared: listen_ip != "127.0.0.1" && listen_ip != "localhost",
         };
-        // Wait for both TCP and UDP to bind. A new local world can use an
-        // ephemeral port while the previous session stays alive.
         let stdout = guard.child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -76,7 +76,6 @@ impl Drop for ServerGuard {
 }
 
 fn spawn_reader(stream: TcpStream) -> Receiver<NetMsg> {
-    // Bound queued updates while the world picker is waiting for input.
     let (tx, rx) = mpsc::sync_channel(8192);
     thread::spawn(move || {
         let reader = BufReader::new(stream);
@@ -187,7 +186,6 @@ pub struct NetClient {
 
 impl Drop for NetClient {
     fn drop(&mut self) {
-        // Wake the reader even if the previous server is still running.
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 }
@@ -220,6 +218,19 @@ impl NetClient {
         };
 
         Self::start(target_ip, server_guard, stream, profile)
+    }
+
+    pub fn host(profile: &crate::profile::Profile, shared: bool, world: &str) -> io::Result<Self> {
+        let open = |ip, port| Self::connect("127.0.0.1", port, profile, Some(ip), world);
+        if !shared {
+            return open("127.0.0.1", 0);
+        }
+        if std::net::TcpListener::bind(("127.0.0.1", DEFAULT_PORT)).is_ok()
+            && let Ok(net) = open("0.0.0.0", DEFAULT_PORT)
+        {
+            return Ok(net);
+        }
+        open("0.0.0.0", 0)
     }
 
     pub fn join(
@@ -270,7 +281,6 @@ impl NetClient {
                 return format!("Private {peer}  /  Enable Listen at title");
             }
             if peer.ip().is_loopback() {
-                // Route lookup only. UDP connect does not transmit a packet.
                 let local = UdpSocket::bind("0.0.0.0:0").and_then(|s| {
                     s.connect("192.0.2.1:9")?;
                     s.local_addr()

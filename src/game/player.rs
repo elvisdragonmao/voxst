@@ -22,13 +22,16 @@ impl Player {
     }
 
     pub fn bounds(pos: DVec3) -> Aabb {
-        Aabb::new(pos - DVec3::Y, pos + DVec3::ONE)
+        Aabb::new(
+            pos + DVec3::new(0.2, -1.0, 0.2),
+            pos + DVec3::new(0.8, 0.8, 0.8),
+        )
     }
 }
 
 #[test]
-fn body_matches_head_and_feet_cells() {
-    let player = Player::new(1, IVec3::new(0, 3000, 5000), 1);
-    assert_eq!(player.aabb().min(), DVec3::new(0., 2., 5.));
-    assert_eq!(player.aabb().max(), DVec3::new(1., 4., 6.));
+fn body_is_centered_and_stands_on_the_feet_cell() {
+    let body = Player::new(1, IVec3::new(0, 3000, 5000), 1).aabb();
+    assert!(body.min().abs_diff_eq(DVec3::new(0.2, 2.0, 5.2), 1e-9));
+    assert!(body.max().abs_diff_eq(DVec3::new(0.8, 3.8, 5.8), 1e-9));
 }

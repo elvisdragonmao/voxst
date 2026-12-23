@@ -93,8 +93,6 @@ fn append_set(file: &mut File, x: i32, y: i32, z: i32, blk: usize) -> io::Result
     file.flush()
 }
 
-// A face touching an adjacent cell does not occupy it. Snap floating point
-// noise at integer boundaries before enumerating all intersected cells.
 fn occupied(pos: DVec3) -> impl Iterator<Item = IVec3> {
     let body = crate::game::Player::bounds(pos);
     let lo = (body.min() + 1e-9).floor().as_ivec3();
@@ -209,19 +207,50 @@ impl Player {
         let diff = (move_dir * fwd as f64 + move_right * right as f64 + DVec3::Y * up as f64)
             * (0.20 / (m2 as f64).sqrt());
 
+        let body = crate::game::Player::bounds(DVec3::ZERO);
+        let main = if diff.x.abs() > diff.z.abs() { 0 } else { 2 };
         for axis in 0..3 {
             let mut temp = self.pos;
             temp[axis] += diff[axis];
-            if is_blocked(scene, temp) {
-                // The body has integer extents and one step is at most 0.2.
+            let blocked = is_blocked(scene, temp);
+            if blocked {
                 temp[axis] = if diff[axis] > 0.0 {
-                    temp[axis].floor()
+                    let face = body.max()[axis];
+                    (temp[axis] + face).floor() - face
                 } else {
-                    temp[axis].ceil()
+                    let face = body.min()[axis];
+                    (temp[axis] + face).ceil() - face
                 };
             }
             if !is_blocked(scene, temp) {
                 self.pos = temp;
+            }
+            if blocked && axis == main {
+                self.slide_into_gap(scene, axis, diff[axis], up == 0);
+            }
+        }
+    }
+
+    fn slide_into_gap(&mut self, scene: &Scene, axis: usize, step: f64, vertical: bool) {
+        let mut ahead = DVec3::ZERO;
+        ahead[axis] = step;
+        let offset = |side: i32, up: i32| {
+            let mut d = DVec3::Y * up as f64 * 0.1;
+            d[2 - axis] = side as f64 * 0.1;
+            d
+        };
+        let rise = if vertical { 5 } else { 0 };
+        let nearest = (-rise..=rise)
+            .flat_map(|up| (-5i32..=5).map(move |side| (side, up)))
+            .filter(|&(side, up)| {
+                let gap = self.pos + offset(side, up);
+                !is_blocked(scene, gap) && !is_blocked(scene, gap + ahead)
+            })
+            .min_by_key(|(side, up)| side.abs() + up.abs());
+        if let Some((side, up)) = nearest {
+            let next = self.pos + offset(side.signum(), up.signum());
+            if !is_blocked(scene, next) {
+                self.pos = next;
             }
         }
     }
@@ -271,8 +300,6 @@ pub fn run(
             let slot = next_slot;
             next_slot += 1;
             info!("tcp connection accepted: slot={slot} addr={addr}");
-            // macOS inherits nonblocking mode from the listener. The reader
-            // thread expects read_line to wait between client messages.
             stream.set_nonblocking(false)?;
             stream.set_write_timeout(Some(Duration::from_secs(2)))?;
             let reader_stream = stream.try_clone()?;
@@ -498,34 +525,60 @@ mod tests {
     use crate::world::{TERRAINS, create};
     use std::collections::HashSet;
 
+    fn walker(pos: DVec3, move_mask: u8) -> Player {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let mut player = Player::new(stream, pos);
+        player.move_mask = move_mask;
+        player
+    }
+
     #[test]
     fn body_stops_at_ceiling_and_checks_fractional_edges() {
         let mut scene = Scene::new();
         scene.try_insert(Block::new(1, IVec3::new(0, 4, 5)));
         let start = DVec3::new(0., 3., 5.);
         assert!(!is_blocked(&scene, start));
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut player = Player::new(
-            TcpStream::connect(listener.local_addr().unwrap()).unwrap(),
-            start - DVec3::Y * 0.35,
-        );
-        player.move_mask = 16;
+        let mut player = walker(start - DVec3::Y * 0.35, 16);
         for _ in 0..12 {
             player.step_move(&scene);
         }
-        assert_eq!(player.pos, start);
+        let top = start + DVec3::Y * 0.2;
+        assert!(player.pos.abs_diff_eq(top, 1e-9));
         player.move_mask = 8;
         player.step_move(&scene);
         assert!(player.pos.x > 0.0);
-        assert!(is_blocked(&scene, start + DVec3::Y * 0.01));
-        assert!(is_blocked(&scene, start + DVec3::new(-0.9, 0.2, 0.8)));
-        assert!(!is_blocked(&scene, start + DVec3::new(-1., 0.2, 0.8)));
-        assert!(is_blocked(&scene, DVec3::new(31.1, 3., 5.)));
-        assert!(is_blocked(&scene, DVec3::new(0., 23.1, 5.)));
+        assert!(is_blocked(&scene, top + DVec3::Y * 0.01));
+        assert!(is_blocked(&scene, top + DVec3::new(-0.79, 0.2, 0.79)));
+        assert!(!is_blocked(&scene, top + DVec3::new(-0.8, 0.2, 0.)));
+        assert!(is_blocked(&scene, DVec3::new(31.3, 3., 5.)));
+        assert!(is_blocked(&scene, DVec3::new(0., 23.3, 5.)));
         scene.try_insert(Block::new(1, IVec3::new(0, 3, 5)));
         let safe = spawn_position(&scene, &HashMap::new()).unwrap();
         assert_ne!(safe, start);
         assert!(!is_blocked(&scene, safe));
+    }
+
+    #[test]
+    fn cabin_door_admits_players_and_walls_stop_them_on_contact() {
+        let mut scene = Scene::new();
+        populate(TERRAINS[0].1, &mut scene).unwrap();
+        let walk = |x: f64, y: f64| {
+            let mut player = walker(DVec3::new(x, y, 7.), 1);
+            for _ in 0..40 {
+                player.step_move(&scene);
+                assert!(!is_blocked(&scene, player.pos));
+            }
+            player.pos.z
+        };
+        for x in [-0.65, -0.3, 0., 0.13, 0.65] {
+            for y in [4.6, 5., 5.17, 5.65] {
+                assert!(walk(x, y) < 0., "stuck outside at x={x} y={y}");
+            }
+        }
+        for x in [-2., 1., 2.] {
+            assert!((walk(x, 5.) - 3.8).abs() < 1e-9);
+        }
     }
 
     #[test]
