@@ -8,14 +8,33 @@ use std::collections::HashMap;
 
 pub mod aabb;
 pub mod framebuffer;
+pub mod sky;
 pub mod texture;
 
 pub use aabb::Aabb;
 pub use framebuffer::Framebuffer;
+pub use sky::render_sky;
 pub use texture::Texture;
 
 fn player_color(color: usize) -> DVec3 {
     DVec3::from_array(crate::profile::PALETTE[color].1.map(f64::from)) / 255.0
+}
+
+const SHADE: DVec3 = DVec3::new(14.0, 16.0, 34.0);
+
+struct Sample {
+    glyph: char,
+    color: DVec3,
+    fill: DVec3,
+}
+
+impl Sample {
+    fn haze(mut self, dist: f64) -> Self {
+        let haze = sky::band(((dist - 20.0) / 140.0).clamp(0.0, 0.4));
+        self.color = self.color.lerp(sky::HORIZON, haze);
+        self.fill = self.fill.lerp(sky::HORIZON, haze);
+        self
+    }
 }
 
 fn raytrace(
@@ -23,13 +42,18 @@ fn raytrace(
     scene: &Scene,
     textures: &[Texture],
     hl_attrib: Option<(Block, Attributes)>,
-) -> Option<(char, DVec3)> {
+) -> Option<Sample> {
     let mut range = (0.01, f64::INFINITY);
     let mut result = None;
     for player in scene.players() {
         if let Some(attrib) = player.aabb().intersect(ray, range) {
             range.1 = attrib.t;
-            result = Some(('@', player_color(player.color)));
+            let color = player_color(player.color) * 255.0;
+            result = Some(Sample {
+                glyph: '@',
+                color,
+                fill: color * 0.35,
+            });
         }
     }
 
@@ -38,16 +62,27 @@ fn raytrace(
             && hl_blk.pos() == blk.pos()
             && hl_attrib.n == attrib.n
         {
-            return Some(('*', DVec3::new(0.8, 0.8, 0.8)));
+            return Some(Sample {
+                glyph: '*',
+                color: DVec3::splat(204.0),
+                fill: DVec3::splat(80.0),
+            });
         }
 
-        let (glyph, color) = textures[blk.tex_idx(attrib.n)].sample(attrib.uv);
-        let color = DVec3::new(color.0 as f64, color.1 as f64, color.2 as f64) / 255.0;
+        let texture = &textures[blk.tex_idx(attrib.n)];
+        let (glyph, color) = texture.sample(attrib.uv);
+        let color = DVec3::new(color.0 as f64, color.1 as f64, color.2 as f64);
 
         let light_dir = DVec3::new(25.0, 50.0, -25.0) - ray.at(attrib.t);
-        let color = color * (attrib.n.dot(light_dir.normalize()).max(0.0) + 0.3);
+        let light = attrib.n.dot(light_dir.normalize()).max(0.0);
+        let shade = SHADE * (1.0 - sky::band(light));
+        let sample = Sample {
+            glyph,
+            color: (color * (light * 0.8 + 0.5) + shade).min(DVec3::splat(255.0)),
+            fill: texture.tone(attrib.uv) * (sky::band(light) * 0.3 + 0.2) + shade * 0.6,
+        };
 
-        Some((glyph, color))
+        Some(sample.haze(attrib.t * ray.dir().length()))
     } else {
         result
     }
@@ -68,11 +103,9 @@ pub fn render_scene(
     for y in 0..fb.height() {
         for x in 0..fb.width() {
             let ray = cam.ray(x, y);
-            if let Some((glyph, color)) = raytrace(ray, scene, textures, hl_attrib) {
-                let r = (color.x * 255.0).round() as u8;
-                let g = (color.y * 255.0).round() as u8;
-                let b = (color.z * 255.0).round() as u8;
-                fb.write(x, y, glyph, Color::Rgb { r, g, b });
+            if let Some(sample) = raytrace(ray, scene, textures, hl_attrib) {
+                fb.write(x, y, sample.glyph, sky::to_color(sample.color));
+                fb.write_bg(x, y, sky::to_color(sample.fill));
             }
         }
     }

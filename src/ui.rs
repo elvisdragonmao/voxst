@@ -79,7 +79,8 @@ impl<'a> Backdrop<'a> {
             height: h,
             aspect_ratio: crate::viewport_aspect(w, h),
         };
-        let mut f = crate::sky(w, h);
+        let mut f = Framebuffer::new(w, h);
+        crate::render::render_sky(&mut f, &cam);
         crate::render::render_scene(&mut f, self.scene, self.tex.textures(), &cam, self.names);
         self.image = Some(f.clone());
         Ok(f)

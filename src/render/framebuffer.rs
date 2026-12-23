@@ -140,6 +140,9 @@ impl Framebuffer {
                 if from.glyph != ' ' {
                     to.glyph = from.glyph;
                     to.fg_color = from.fg_color;
+                    if from.bg_color != Color::Reset {
+                        to.bg_color = from.bg_color;
+                    }
                 }
             }
         }

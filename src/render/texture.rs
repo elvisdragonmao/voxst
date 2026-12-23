@@ -1,10 +1,11 @@
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 use std::{fs, io, path::Path};
 
 pub struct Texture {
     width: usize,
     height: usize,
     texels: Vec<(char, (u8, u8, u8))>,
+    tones: Vec<DVec3>,
 }
 
 impl Texture {
@@ -26,10 +27,22 @@ impl Texture {
             texels.push((glyph, (r, g, b)));
         }
 
+        let tones = texels
+            .chunks(width)
+            .map(|row| {
+                let sum: DVec3 = row
+                    .iter()
+                    .map(|&(_, (r, g, b))| DVec3::new(r as f64, g as f64, b as f64))
+                    .sum();
+                sum / row.len() as f64
+            })
+            .collect();
+
         Self {
             width,
             height,
             texels,
+            tones,
         }
     }
 
@@ -39,7 +52,14 @@ impl Texture {
 
     pub fn sample(&self, uv: DVec2) -> (char, (u8, u8, u8)) {
         let x = (uv.x * (self.width - 1) as f64).round() as usize;
-        let y = ((1.0 - uv.y) * (self.height - 1) as f64).round() as usize;
-        self.read(x, y)
+        self.read(x, self.row(uv))
+    }
+
+    pub fn tone(&self, uv: DVec2) -> DVec3 {
+        self.tones[self.row(uv)]
+    }
+
+    fn row(&self, uv: DVec2) -> usize {
+        ((1.0 - uv.y) * (self.height - 1) as f64).round() as usize
     }
 }

@@ -269,26 +269,6 @@ enum Exit {
     Title,
 }
 
-fn sky(width: usize, height: usize) -> Framebuffer {
-    let mut fb = Framebuffer::new(width, height);
-    for y in 0..fb.height() {
-        for x in 0..fb.width() {
-            let alpha = y as f64 / (fb.height() - 1).max(1) as f64;
-            fb.write_bg(
-                x,
-                y,
-                Color::Rgb {
-                    r: ((1.0 - alpha) * 102.0 + alpha * 41.0).round() as u8,
-                    g: ((1.0 - alpha) * 102.0 + alpha * 0.0).round() as u8,
-                    b: ((1.0 - alpha) * 153.0 + alpha * 94.0).round() as u8,
-                },
-            );
-        }
-    }
-
-    fb
-}
-
 fn viewport_aspect(width: usize, height: usize) -> f64 {
     let pixels = terminal::window_size()
         .ok()
@@ -306,8 +286,7 @@ fn play(
     stdout: &mut io::Stdout,
 ) -> Result<Exit, Box<dyn Error>> {
     let (mut width, mut height) = ui::size()?;
-    let mut background = sky(width, height);
-    let mut fb = background.clone();
+    let mut fb = Framebuffer::new(width, height);
     term_guard.set_game_keys(stdout, true)?;
     let mut cam = Camera {
         pos: DVec3::new(0.5, 2.0, 5.5),
@@ -441,7 +420,7 @@ fn play(
             cam.width = width;
             cam.height = height;
             cam.aspect_ratio = viewport_aspect(width, height);
-            background = sky(width, height);
+            fb = Framebuffer::new(width, height);
             redraw = false;
         }
         if !chat.open {
@@ -527,7 +506,7 @@ fn play(
             };
         }
 
-        fb.clone_from(&background);
+        render::render_sky(&mut fb, &cam);
         render::render_scene(&mut fb, &scene, tex_loader.textures(), &cam, &player_names);
         fb.write(width / 2, height / 2, '+', ui::LIGHT);
         let label = current
