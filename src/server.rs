@@ -10,7 +10,7 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream, UdpSocket},
+    net::{Shutdown, TcpListener, TcpStream, UdpSocket},
     path::Path,
     rc::Rc,
     sync::mpsc,
@@ -486,7 +486,9 @@ pub fn run(
             })
             .collect();
         for (slot, info_opt) in dead_slots {
-            players.remove(&slot);
+            if let Some(p) = players.remove(&slot) {
+                let _ = p.stream.shutdown(Shutdown::Both);
+            }
             if let Some((id, name)) = info_opt {
                 info!("player left: id={id} name={name} slot={slot}");
                 broadcast(&mut players, &format!("LEAVE {id}\n"), None);

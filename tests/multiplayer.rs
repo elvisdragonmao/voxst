@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -84,6 +84,13 @@ fn profile_changes_chat_and_released_colors_reach_other_players() {
     writeln!(next.get_mut(), "CHAT 你好 Voxst").unwrap();
     expect(&mut observer, "CHAT 夏天 你好 Voxst");
     expect(&mut next, "CHAT 夏天 你好 Voxst");
+
+    let mut invalid = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    invalid
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    writeln!(invalid, "NOPE").unwrap();
+    assert_eq!(invalid.read(&mut [0; 16]).unwrap(), 0);
 
     let mut duplicate = connect(port, "Sam");
     expect(&mut observer, "JOIN 4 Sam%202 1");
