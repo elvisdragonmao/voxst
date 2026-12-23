@@ -4,10 +4,7 @@ use crossterm::{
     style::{Color, Print, SetBackgroundColor, SetForegroundColor},
     terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
 };
-use glam::DVec3;
 use std::io::{self, Write};
-
-use super::Cell;
 
 #[derive(Copy, Clone)]
 struct Pixel {
@@ -75,19 +72,6 @@ impl Framebuffer {
 
     pub fn clear(&mut self) {
         self.fill(' ', Color::Reset);
-    }
-
-    pub(super) fn cell(&self, x: usize, y: usize) -> Option<Cell> {
-        let pixel = self.pixels[y * self.width + x];
-        let rgb = |color| match color {
-            Color::Rgb { r, g, b } => Some(DVec3::new(r as f64, g as f64, b as f64)),
-            _ => None,
-        };
-        Some(Cell {
-            glyph: pixel.glyph,
-            color: rgb(pixel.fg_color)?,
-            fill: rgb(pixel.bg_color)?,
-        })
     }
 
     pub fn write(&mut self, x: usize, y: usize, glyph: char, color: Color) {
