@@ -133,7 +133,15 @@ impl Framebuffer {
         for row in 0..source.height.min(self.height.saturating_sub(y)) {
             let dest = (y + row) * self.width + x;
             let start = row * source.width;
-            self.pixels[dest..dest + n].copy_from_slice(&source.pixels[start..start + n]);
+            for (to, from) in self.pixels[dest..dest + n]
+                .iter_mut()
+                .zip(&source.pixels[start..start + n])
+            {
+                if from.glyph != ' ' {
+                    to.glyph = from.glyph;
+                    to.fg_color = from.fg_color;
+                }
+            }
         }
     }
 

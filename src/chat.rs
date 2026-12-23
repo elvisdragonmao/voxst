@@ -1,7 +1,7 @@
 use crate::{
     net::NetClient,
     render::Framebuffer,
-    ui::{GOLD, INK, LIGHT, MUTED, PANEL},
+    ui::{GOLD, INK, LIGHT, MUTED, OPACITY, PANEL},
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use std::{
@@ -95,7 +95,7 @@ impl Chat {
         self.scroll = self.scroll.min(lines.len().saturating_sub(rows));
         for (i, (line, opacity)) in lines.iter().skip(self.scroll).take(rows).enumerate() {
             let y = bottom - 1 - i;
-            f.stripe(0, y, width + 2, INK);
+            f.shade(0, y, width + 2, 1, INK, OPACITY);
             let color = if *opacity >= 1.0 {
                 LIGHT
             } else {
@@ -106,7 +106,7 @@ impl Chat {
         }
         if self.open {
             let y = bottom.saturating_sub(1 + rows.min(lines.len()));
-            f.stripe(0, y, width + 2, PANEL);
+            f.shade(0, y, width + 2, 1, PANEL, OPACITY);
             f.text(
                 1,
                 y,
@@ -123,7 +123,7 @@ impl Chat {
                 remaining -= n;
                 start = i;
             }
-            f.stripe(0, bottom, w, INK);
+            f.shade(0, bottom, w, 1, INK, OPACITY);
             f.text(0, bottom, &format!("> {}_", &self.input[start..]), GOLD);
         }
     }

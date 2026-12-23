@@ -28,6 +28,7 @@ pub const ACCENT: Color = rgb(146, 245, 189);
 pub const MUTED: Color = rgb(170, 197, 215);
 pub const LIGHT: Color = rgb(244, 246, 226);
 pub const GOLD: Color = rgb(255, 204, 109);
+pub const OPACITY: f32 = 0.65;
 
 pub fn size() -> io::Result<(usize, usize)> {
     let (w, h) = terminal::size()?;
@@ -89,10 +90,8 @@ pub fn card(f: &mut Framebuffer, rows: usize, title: &str) -> (usize, usize) {
     let n = f.width().min(56);
     let x = (f.width() - n) / 2;
     let y = f.height().saturating_sub(rows) / 2;
-    for i in 0..rows {
-        f.stripe(x, y + i, n, INK);
-    }
-    f.stripe(x, y, n, PANEL);
+    f.shade(x, y, n, 1, PANEL, OPACITY);
+    f.shade(x, y + 1, n, rows.saturating_sub(1), INK, OPACITY);
     center(f, y, title, ACCENT);
     (x + 1, y)
 }
@@ -160,9 +159,6 @@ fn preview(f: &mut Framebuffer, y: usize, name: &str, color: usize) {
         height: 8,
         aspect_ratio: width as f64 / 16.,
     };
-    for row in 0..8 {
-        image.stripe(0, row, width, INK);
-    }
     crate::render::render_scene(
         &mut image,
         &scene,
@@ -439,7 +435,7 @@ pub fn lobby(
             panel,
             rows + above + 1,
             INK,
-            0.8,
+            OPACITY,
         );
         if tall {
             for (i, row) in [

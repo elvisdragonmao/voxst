@@ -534,7 +534,7 @@ fn play(
             .and_then(|p| p.file_stem())
             .and_then(|s| s.to_str())
             .unwrap_or("Online");
-        fb.stripe(0, 0, width, ui::INK);
+        fb.shade(0, 0, width, 1, ui::INK, ui::OPACITY);
         let own = net
             .my_id()
             .and_then(|id| colors.get(&id))
@@ -591,7 +591,7 @@ fn play(
                 fb.text(width - 9, 0, "Esc Leave", ui::MUTED);
             }
         }
-        fb.stripe(0, height - 1, width, ui::INK);
+        fb.shade(0, height - 1, width, 1, ui::INK, ui::OPACITY);
         if !chat.open {
             let items = ["Dirt", "Grass", "Log", "Planks"];
             let mut x = width.saturating_sub(40) / 2;
