@@ -153,4 +153,11 @@ cargo build --release --locked --bins
 - **看得到畫面但無法移動**　確認主機的 UDP 連接埠可達。若按住按鍵時移動斷續，請試用支援鍵盤按下和放開事件的終端機。
 - **連到錯的地圖**　檢查同一連接埠是否已有伺服器，或改用 `./target/release/voxst --port 46101` 啟動另一個本機世界。
 
-目前執行的伺服器實作在 [src/server.rs](src/server.rs)。根目錄的 `server.c` 是早期實作，Cargo 不會編譯它。
+遊戲與 Cargo 使用 [src/server.rs](src/server.rs)。[server.c](server.c) 是協定、碰撞、地形與存檔行為相同的 C 版本，Cargo 不會編譯它。C 版需要 Lua 5.4 以上，同樣支援 `--listen`、`--port` 與 `--world`。請在專案根目錄編譯，內建地形會一併嵌入執行檔。
+
+```sh
+cc -O2 server.c -o target/server-c $(pkg-config --cflags --libs lua) -lm
+./target/server-c --port 46000
+```
+
+在 Debian 或 Ubuntu 上請安裝 `liblua5.4-dev`，並將套件名稱改為 `lua5.4`。

@@ -150,4 +150,11 @@ Use a true-color terminal, preferably at least 80 × 24. Voxst uses the reported
 - **Connected but unable to move** — Check UDP reachability on the server port.
 - **Unexpected world** — Check for an existing server on the same port. Use another port or select a private world in the menu.
 
-The active server is [src/server.rs](src/server.rs). Cargo does not build the earlier C prototype in `server.c`.
+The game and Cargo use [src/server.rs](src/server.rs). [server.c](server.c) is a C version with the same protocol, collision, terrain, and save behavior. Cargo does not build it. It needs Lua 5.4 or later and accepts the same `--listen`, `--port`, and `--world` options. Build it from the project root, which embeds the bundled terrains.
+
+```sh
+cc -O2 server.c -o target/server-c $(pkg-config --cflags --libs lua) -lm
+./target/server-c --port 46000
+```
+
+On Debian or Ubuntu, install `liblua5.4-dev` and use `lua5.4` as the package name.
