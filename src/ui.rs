@@ -429,7 +429,18 @@ pub fn lobby(
         let mut f = bg.frame()?;
         let (w, h) = (f.width(), f.height());
         let tall = h >= 19 && w >= 38;
-        let y = h.saturating_sub(if tall { 19 } else { 10 }) / 2;
+        let rows = if tall { 19 } else { 9 };
+        let y = h.saturating_sub(rows) / 2;
+        let panel = w.min(50);
+        let above = y.min(1);
+        f.shade(
+            (w - panel) / 2,
+            y - above,
+            panel,
+            rows + above + 1,
+            INK,
+            0.8,
+        );
         if tall {
             for (i, row) in [
                 "@   @  @@@  @   @  @@@@ @@@@@",

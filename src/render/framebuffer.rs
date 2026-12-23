@@ -13,6 +13,26 @@ struct Pixel {
     bg_color: Color,
 }
 
+fn blend(base: Color, over: Color, opacity: f32) -> Color {
+    let (
+        Color::Rgb { r, g, b },
+        Color::Rgb {
+            r: r2,
+            g: g2,
+            b: b2,
+        },
+    ) = (base, over)
+    else {
+        return over;
+    };
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * opacity).round() as u8;
+    Color::Rgb {
+        r: mix(r, r2),
+        g: mix(g, g2),
+        b: mix(b, b2),
+    }
+}
+
 #[derive(Clone)]
 pub struct Framebuffer {
     width: usize,
@@ -92,6 +112,16 @@ impl Framebuffer {
         for i in x..(x + n).min(self.width) {
             self.write_bg(i, y, bg);
             self.write(i, y, ' ', Color::Reset);
+        }
+    }
+
+    pub fn shade(&mut self, x: usize, y: usize, w: usize, h: usize, color: Color, opacity: f32) {
+        for row in y..(y + h).min(self.height) {
+            for col in x..(x + w).min(self.width) {
+                let pixel = &mut self.pixels[row * self.width + col];
+                pixel.fg_color = blend(pixel.fg_color, color, opacity);
+                pixel.bg_color = blend(pixel.bg_color, color, opacity);
+            }
         }
     }
 
