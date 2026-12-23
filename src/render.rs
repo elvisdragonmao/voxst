@@ -1,95 +1,124 @@
 use crate::{
-    core::{Attributes, Framebuffer, Ray},
+    core::{Attributes, Ray},
     game::{self, Block, Camera, INTERACTION_DIST, Scene},
 };
-use glam::{DVec3, IVec3};
-use termion::color;
+use crossterm::style::Color;
+use glam::DVec3;
+use std::collections::HashMap;
 
 pub mod aabb;
+pub mod framebuffer;
 pub mod texture;
 
 pub use aabb::Aabb;
+pub use framebuffer::Framebuffer;
 pub use texture::Texture;
 
-type Cast = fn(Ray, &Scene, f64) -> Option<(Block, Attributes)>;
+const PLAYER_COLORS: &[DVec3] = &[
+    DVec3::new(1.0, 0.35, 0.35),
+    DVec3::new(0.35, 0.78, 1.0),
+    DVec3::new(0.39, 0.94, 0.47),
+    DVec3::new(1.0, 0.82, 0.31),
+    DVec3::new(0.78, 0.47, 1.0),
+    DVec3::new(1.0, 0.55, 0.24),
+    DVec3::new(0.31, 0.94, 0.86),
+    DVec3::new(1.0, 0.47, 0.75),
+];
 
-fn block_color(
+fn player_color(id: usize) -> DVec3 {
+    PLAYER_COLORS[id % PLAYER_COLORS.len()]
+}
+
+fn raytrace(
     ray: Ray,
-    block: Block,
-    hit: Attributes,
+    scene: &Scene,
     textures: &[Texture],
-    highlighted: Option<(IVec3, DVec3)>,
-) -> (char, color::Rgb) {
-    if highlighted == Some((block.pos(), hit.n)) {
-        return ('*', color::Rgb(204, 204, 204));
+    hl_attrib: Option<(Block, Attributes)>,
+) -> Option<(char, DVec3)> {
+    let mut range = (0.01, f64::INFINITY);
+    let mut result = None;
+    for player in scene.players() {
+        if let Some(attrib) = player.aabb().intersect(ray, range) {
+            range.1 = attrib.t;
+            result = Some(('@', player_color(player.id())));
+        }
     }
 
-    let (glyph, rgb) = textures[block.tex_idx(hit.n)].sample(hit.uv);
-    let light_dir = DVec3::new(25.0, 50.0, -25.0) - ray.at(hit.t);
-    let light = hit.n.dot(light_dir.normalize()).max(0.0) + 0.3;
-    let channel = |value| (f64::from(value) * light).round() as u8;
-    (
-        glyph,
-        color::Rgb(channel(rgb.0), channel(rgb.1), channel(rgb.2)),
-    )
+    if let Some((blk, attrib)) = game::raycast(ray, scene, range) {
+        if let Some((hl_blk, hl_attrib)) = hl_attrib
+            && hl_blk.pos() == blk.pos()
+            && hl_attrib.n == attrib.n
+        {
+            return Some(('*', DVec3::new(0.8, 0.8, 0.8)));
+        }
+
+        let (glyph, color) = textures[blk.tex_idx(attrib.n)].sample(attrib.uv);
+        let color = DVec3::new(color.0 as f64, color.1 as f64, color.2 as f64) / 255.0;
+
+        let light_dir = DVec3::new(25.0, 50.0, -25.0) - ray.at(attrib.t);
+        let color = color * (attrib.n.dot(light_dir.normalize()).max(0.0) + 0.3);
+
+        Some((glyph, color))
+    } else {
+        result
+    }
 }
 
-pub fn render_scene(fb: &mut Framebuffer, scene: &Scene, textures: &[Texture], cam: &Camera) {
-    render(fb, scene, textures, cam, game::raycast, &[]);
-}
-
-pub(crate) fn render_online(
+pub fn render_scene(
     fb: &mut Framebuffer,
     scene: &Scene,
     textures: &[Texture],
     cam: &Camera,
-    players: impl Iterator<Item = DVec3>,
+    player_names: &HashMap<usize, String>,
 ) {
-    let players: Vec<_> = players
-        .filter(|pos| pos.distance_squared(cam.pos) > 0.24 * 0.24)
-        .map(|pos| {
-            Aabb::new(
-                pos - DVec3::new(0.24, 0.65, 0.24),
-                pos + DVec3::new(0.24, 0.18, 0.24),
-            )
-        })
-        .collect();
-    render(
-        fb,
+    let hl_attrib = game::raycast(
+        Ray::new(cam.orig(), cam.dir()),
         scene,
-        textures,
-        cam,
-        game::raycast::raycast_grid,
-        &players,
+        (0.01, INTERACTION_DIST),
     );
-}
-
-fn render(
-    fb: &mut Framebuffer,
-    scene: &Scene,
-    textures: &[Texture],
-    cam: &Camera,
-    cast: Cast,
-    players: &[Aabb],
-) {
-    let highlight = cast(Ray::new(cam.pos, cam.dir()), scene, INTERACTION_DIST)
-        .map(|(block, hit)| (block.pos(), hit.n));
-    let bounds = scene.aabb();
     for y in 0..fb.height() {
         for x in 0..fb.width() {
             let ray = cam.ray(x, y);
-            let hit = bounds
-                .interval(ray, (0.0, f64::INFINITY))
-                .and_then(|_| cast(ray, scene, f64::INFINITY));
-            let depth = hit.as_ref().map_or(f64::INFINITY, |(_, attrs)| attrs.t);
-            if players
-                .iter()
-                .any(|player| player.interval(ray, (0.0, depth)).is_some())
-            {
-                fb.write(x, y, '@', color::Rgb(112, 221, 255));
-            } else if let Some((block, attrs)) = hit {
-                let (glyph, rgb) = block_color(ray, block, attrs, textures, highlight);
-                fb.write(x, y, glyph, rgb);
+            if let Some((glyph, color)) = raytrace(ray, scene, textures, hl_attrib) {
+                let r = (color.x * 255.0).round() as u8;
+                let g = (color.y * 255.0).round() as u8;
+                let b = (color.z * 255.0).round() as u8;
+                fb.write(x, y, glyph, Color::Rgb { r, g, b });
+            }
+        }
+    }
+
+    for player in scene.players() {
+        let aabb = player.aabb();
+        let cx = (aabb.min().x + aabb.max().x) * 0.5;
+        let cz = (aabb.min().z + aabb.max().z) * 0.5;
+
+        let target = DVec3::new(cx, aabb.max().y - 0.1, cz);
+        let to_target = target - cam.orig();
+        let dist = to_target.length();
+        if dist > 0.01
+            && game::raycast(Ray::new(cam.orig(), to_target / dist), scene, (0.01, dist)).is_some()
+        {
+            continue;
+        }
+
+        let head = DVec3::new(cx, aabb.max().y + 0.25, cz);
+        if let Some((sx, sy)) = cam.project(head) {
+            let label = player_names
+                .get(&player.id())
+                .map(String::as_str)
+                .unwrap_or("Player");
+            let c = player_color(player.id());
+            let color = Color::Rgb {
+                r: (c.x * 255.0).round() as u8,
+                g: (c.y * 255.0).round() as u8,
+                b: (c.z * 255.0).round() as u8,
+            };
+            let start_x = sx.saturating_sub(label.len() / 2);
+            for (i, ch) in label.chars().enumerate() {
+                if start_x + i < fb.width() {
+                    fb.write(start_x + i, sy, ch, color);
+                }
             }
         }
     }

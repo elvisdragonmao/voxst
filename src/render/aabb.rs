@@ -12,6 +12,14 @@ impl Aabb {
         Self { a, b }
     }
 
+    pub fn min(&self) -> DVec3 {
+        self.a.min(self.b)
+    }
+
+    pub fn max(&self) -> DVec3 {
+        self.a.max(self.b)
+    }
+
     pub fn union(&self, rhs: &Aabb) -> Aabb {
         Aabb {
             a: self.a.min(self.b.min(rhs.a.min(rhs.b))),
@@ -19,47 +27,40 @@ impl Aabb {
         }
     }
 
-    pub(crate) fn interval(&self, ray: Ray, mut range: (f64, f64)) -> Option<(f64, f64)> {
-        for axis in 0..3 {
-            let direction = ray.dir()[axis];
-            let origin = ray.orig()[axis];
-            if direction.abs() < 1e-12 {
-                if origin < self.a[axis] || origin > self.b[axis] {
+    pub fn intersect(&self, ray: Ray, mut range: (f64, f64)) -> Option<Attributes> {
+        let min_p = self.min();
+        let max_p = self.max();
+        let mut hit_axis = None;
+        let mut hit_sign = 0.0;
+
+        for i in 0..3 {
+            let dir = ray.dir()[i];
+            let orig = ray.orig()[i];
+
+            if dir.abs() < 1e-12 {
+                if orig < min_p[i] || orig > max_p[i] {
                     return None;
                 }
                 continue;
             }
-            let a = (self.a[axis] - origin) / direction;
-            let b = (self.b[axis] - origin) / direction;
-            range.0 = range.0.max(a.min(b));
-            range.1 = range.1.min(a.max(b));
-            if range.1 <= range.0 {
-                return None;
+
+            let invdir = 1.0 / dir;
+            let mut t_near = (min_p[i] - orig) * invdir;
+            let mut t_far = (max_p[i] - orig) * invdir;
+            let mut sign = -1.0;
+
+            if t_near > t_far {
+                std::mem::swap(&mut t_near, &mut t_far);
+                sign = 1.0;
             }
-        }
-        Some(range)
-    }
 
-    pub fn intersect(&self, ray: Ray, mut range: (f64, f64)) -> Option<Attributes> {
-        for i in 0..3 {
-            let invdir = 1.0 / ray.dir()[i];
-            let t0 = (self.a[i] - ray.orig()[i]) * invdir;
-            let t1 = (self.b[i] - ray.orig()[i]) * invdir;
-
-            if t0 < t1 {
-                if t0 > range.0 {
-                    range.0 = t0;
-                }
-                if t1 < range.1 {
-                    range.1 = t1;
-                }
-            } else {
-                if t1 > range.0 {
-                    range.0 = t1;
-                }
-                if t0 < range.1 {
-                    range.1 = t0;
-                }
+            if t_near > range.0 {
+                range.0 = t_near;
+                hit_axis = Some(i);
+                hit_sign = sign;
+            }
+            if t_far < range.1 {
+                range.1 = t_far;
             }
 
             if range.1 <= range.0 {
@@ -69,53 +70,58 @@ impl Aabb {
 
         let t = range.0;
         let p = ray.at(t);
-        let uvx = (p.x - self.a.x) / (self.b.x - self.a.x);
-        let uvy = (p.y - self.a.y) / (self.b.y - self.a.y);
-        let uvz = (p.z - self.a.z) / (self.b.z - self.a.z);
+        let size = max_p - min_p;
+        let uvx = ((p.x - min_p.x) / size.x).clamp(0.0, 1.0);
+        let uvy = ((p.y - min_p.y) / size.y).clamp(0.0, 1.0);
+        let uvz = ((p.z - min_p.z) / size.z).clamp(0.0, 1.0);
 
-        let dir = p - (self.a + self.b) / 2.0;
-        if dir.x.abs() > dir.y.abs() && dir.x.abs() > dir.z.abs() {
-            if dir.x > 0.0 {
-                Some(Attributes {
-                    t,
-                    n: DVec3::new(1.0, 0.0, 0.0),
-                    uv: DVec2::new(1.0 - uvz, uvy),
-                })
-            } else {
-                Some(Attributes {
-                    t,
-                    n: DVec3::new(-1.0, 0.0, 0.0),
-                    uv: DVec2::new(uvz, uvy),
-                })
-            }
-        } else if dir.y.abs() > dir.x.abs() && dir.y.abs() > dir.z.abs() {
-            if dir.y > 0.0 {
-                Some(Attributes {
-                    t,
-                    n: DVec3::new(0.0, 1.0, 0.0),
-                    uv: DVec2::new(uvx, 1.0 - uvz),
-                })
-            } else {
-                Some(Attributes {
-                    t,
-                    n: DVec3::new(0.0, -1.0, 0.0),
-                    uv: DVec2::new(uvx, uvz),
-                })
-            }
+        let (axis, sign) = if let Some(axis) = hit_axis {
+            (axis, hit_sign)
         } else {
-            if dir.z > 0.0 {
-                Some(Attributes {
-                    t,
-                    n: DVec3::new(0.0, 0.0, 1.0),
-                    uv: DVec2::new(uvx, uvy),
-                })
+            let dir = p - (min_p + max_p) / 2.0;
+            let ax = dir.x.abs();
+            let ay = dir.y.abs();
+            let az = dir.z.abs();
+            if ax >= ay && ax >= az {
+                (0, if dir.x >= 0.0 { 1.0 } else { -1.0 })
+            } else if ay >= ax && ay >= az {
+                (1, if dir.y >= 0.0 { 1.0 } else { -1.0 })
             } else {
-                Some(Attributes {
-                    t,
-                    n: DVec3::new(0.0, 0.0, -1.0),
-                    uv: DVec2::new(1.0 - uvx, uvy),
-                })
+                (2, if dir.z >= 0.0 { 1.0 } else { -1.0 })
             }
+        };
+
+        match (axis, sign > 0.0) {
+            (0, true) => Some(Attributes {
+                t,
+                n: DVec3::new(1.0, 0.0, 0.0),
+                uv: DVec2::new(1.0 - uvz, uvy),
+            }),
+            (0, false) => Some(Attributes {
+                t,
+                n: DVec3::new(-1.0, 0.0, 0.0),
+                uv: DVec2::new(uvz, uvy),
+            }),
+            (1, true) => Some(Attributes {
+                t,
+                n: DVec3::new(0.0, 1.0, 0.0),
+                uv: DVec2::new(uvx, 1.0 - uvz),
+            }),
+            (1, false) => Some(Attributes {
+                t,
+                n: DVec3::new(0.0, -1.0, 0.0),
+                uv: DVec2::new(uvx, uvz),
+            }),
+            (_, true) => Some(Attributes {
+                t,
+                n: DVec3::new(0.0, 0.0, 1.0),
+                uv: DVec2::new(uvx, uvy),
+            }),
+            (_, false) => Some(Attributes {
+                t,
+                n: DVec3::new(0.0, 0.0, -1.0),
+                uv: DVec2::new(1.0 - uvx, uvy),
+            }),
         }
     }
 }

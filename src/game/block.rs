@@ -30,8 +30,8 @@ impl Block {
 
     pub fn aabb(&self) -> Aabb {
         let (x, y, z) = (self.pos.x as f64, self.pos.y as f64, self.pos.z as f64);
-        let a = DVec3::new(x - 0.5, y - 0.5, z - 0.5);
-        let b = DVec3::new(x + 0.5, y + 0.5, z + 0.5);
+        let a = DVec3::new(x, y, z);
+        let b = DVec3::new(x, y, z) + DVec3::ONE;
         Aabb::new(a, b)
     }
 

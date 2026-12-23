@@ -1,11 +1,10 @@
 use glam::DVec2;
 use std::{fs, io, path::Path};
-use termion::color;
 
 pub struct Texture {
     width: usize,
     height: usize,
-    texels: Vec<(char, color::Rgb)>,
+    texels: Vec<(char, (u8, u8, u8))>,
 }
 
 impl Texture {
@@ -20,7 +19,7 @@ impl Texture {
             let r = texel[1];
             let g = texel[2];
             let b = texel[3];
-            texels.push((glyph, color::Rgb(r, g, b)));
+            texels.push((glyph, (r, g, b)));
         }
 
         Ok(Self {
@@ -30,11 +29,11 @@ impl Texture {
         })
     }
 
-    pub fn read(&self, x: usize, y: usize) -> (char, color::Rgb) {
+    pub fn read(&self, x: usize, y: usize) -> (char, (u8, u8, u8)) {
         self.texels[y * self.width + x]
     }
 
-    pub fn sample(&self, uv: DVec2) -> (char, color::Rgb) {
+    pub fn sample(&self, uv: DVec2) -> (char, (u8, u8, u8)) {
         let x = (uv.x * (self.width - 1) as f64).round() as usize;
         let y = ((1.0 - uv.y) * (self.height - 1) as f64).round() as usize;
         self.read(x, y)

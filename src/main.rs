@@ -1,46 +1,50 @@
-use std::{env, error::Error, io, process::ExitCode};
+use clap::Parser;
 
-const USAGE: &str = "Usage: voxst [--connect HOST:PORT [--name NAME]]";
+#[derive(Parser)]
+struct Args {
+    #[arg(long, hide = true, requires = "listen")]
+    server_mode: bool,
 
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("Application error: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    #[arg(long, default_value = "127.0.0.1")]
+    server: String,
+
+    #[arg(long, default_value_t = 46000)]
+    port: u16,
+
+    #[arg(long, default_value = "Player")]
+    name: String,
+
+    #[arg(long)]
+    listen: Option<String>,
+
+    #[arg(long, default_value = "world.lua")]
+    world: String,
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let mut args = env::args().skip(1);
-    let mut server = None;
-    let mut name = None;
-    while let Some(option) = args.next() {
-        match option.as_str() {
-            "-h" | "--help" => {
-                println!("{USAGE}");
-                return Ok(());
-            }
-            "--connect" if server.is_none() => server = Some(args.next().ok_or_else(usage_error)?),
-            "--name" if name.is_none() => name = Some(args.next().ok_or_else(usage_error)?),
-            _ => return Err(usage_error().into()),
-        }
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{self, IsTerminal};
+    let args = Args::parse();
+    if args.server_mode {
+        return voxst::server::run(
+            args.listen.as_deref().unwrap(),
+            args.port,
+            args.world.as_ref(),
+        );
     }
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(
+            "Voxst requires an interactive terminal. Run cargo run --release in Terminal.".into(),
+        );
+    }
+    let (width, height) = crossterm::terminal::size()?;
 
-    if server.is_none() && name.is_some() {
-        return Err(usage_error().into());
-    }
-    let (width, height) = termion::terminal_size()?;
-    let (width, height) = (usize::from(width), usize::from(height));
-    match server {
-        Some(server) => {
-            voxst::client::run(width, height, &server, name.as_deref().unwrap_or("Player"))
-        }
-        None => voxst::run(width, height),
-    }
-}
-
-fn usage_error() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, USAGE)
+    voxst::run(
+        width as usize,
+        height as usize,
+        &args.server,
+        args.port,
+        &args.name,
+        args.listen.as_deref(),
+        &args.world,
+    )
 }
