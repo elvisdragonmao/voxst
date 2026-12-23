@@ -1,8 +1,15 @@
 use crate::core::Ray;
 use glam::DVec3;
 
-const FULL_BLOCK_WIDTH: usize = 10;
-const FULL_BLOCK_HEIGHT: usize = 22;
+pub fn aspect_ratio(columns: usize, rows: usize, pixels: Option<(u16, u16)>) -> f64 {
+    if let Some((w, h)) = pixels
+        && w > 0
+        && h > 0
+    {
+        return f64::from(w) / f64::from(h);
+    }
+    columns as f64 * 10.0 / (rows.max(1) as f64 * 22.0)
+}
 
 pub struct Camera {
     pub pos: DVec3,
@@ -10,6 +17,7 @@ pub struct Camera {
     pub pitch: f64,
     pub width: usize,
     pub height: usize,
+    pub aspect_ratio: f64,
 }
 
 impl Camera {
@@ -24,8 +32,7 @@ impl Camera {
     }
 
     pub fn ray(&self, x: usize, y: usize) -> Ray {
-        let aspect_ratio =
-            (self.width * FULL_BLOCK_WIDTH) as f64 / (self.height * FULL_BLOCK_HEIGHT) as f64;
+        let aspect_ratio = self.aspect_ratio;
 
         let focal_len = 1.0;
         let viewport_height = 2.0;
@@ -56,8 +63,7 @@ impl Camera {
             return None;
         }
 
-        let aspect_ratio =
-            (self.width * FULL_BLOCK_WIDTH) as f64 / (self.height * FULL_BLOCK_HEIGHT) as f64;
+        let aspect_ratio = self.aspect_ratio;
 
         let focal_len = 1.0;
         let viewport_height = 2.0;
@@ -75,4 +81,10 @@ impl Camera {
             None
         }
     }
+}
+
+#[test]
+fn projection_uses_pixels_or_falls_back_to_character_cells() {
+    assert_eq!(aspect_ratio(80, 24, Some((960, 480))), 2.0);
+    assert_eq!(aspect_ratio(80, 24, Some((0, 0))), 800.0 / 528.0);
 }

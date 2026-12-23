@@ -2,6 +2,7 @@ use crossterm::{
     cursor::MoveTo,
     queue,
     style::{Color, Print, SetBackgroundColor, SetForegroundColor},
+    terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
 };
 use std::io::{self, Write};
 
@@ -96,6 +97,7 @@ impl Framebuffer {
 
     pub fn present(&self, stdout: &mut impl Write) -> io::Result<()> {
         let mut buf = Vec::with_capacity(self.pixels.len() * 8);
+        queue!(buf, BeginSynchronizedUpdate)?;
         let (mut fg, mut bg) = (None, None);
         for (y, line) in self.pixels.chunks_exact(self.width).enumerate() {
             queue!(buf, MoveTo(0, y as u16))?;
@@ -114,6 +116,7 @@ impl Framebuffer {
                 queue!(buf, Print(pixel.glyph))?;
             }
         }
+        queue!(buf, EndSynchronizedUpdate)?;
         stdout.write_all(&buf)?;
         stdout.flush()
     }

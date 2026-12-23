@@ -10,7 +10,7 @@ use crossterm::{
 };
 use glam::{DVec3, IVec3};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     error::Error,
     io, thread,
     time::{Duration, Instant},
@@ -33,35 +33,54 @@ use net::{NetClient, NetMsg};
 use render::Framebuffer;
 
 struct TerminalGuard {
-    kb_enhanced: bool,
+    enhanced: bool,
+    game_keys: bool,
 }
 
 impl TerminalGuard {
-    fn enter(stdout: &mut io::Stdout, kb_enhanced: bool) -> io::Result<Self> {
+    fn enter(stdout: &mut io::Stdout, enhanced: bool) -> io::Result<Self> {
         terminal::enable_raw_mode()?;
+        let guard = Self {
+            enhanced,
+            game_keys: false,
+        };
         execute!(
             stdout,
             terminal::EnterAlternateScreen,
             terminal::DisableLineWrap,
+            event::EnableFocusChange,
             cursor::Hide
         )?;
-        if kb_enhanced {
+        Ok(guard)
+    }
+
+    // Request release events for printable movement keys only during play.
+    // Chat, name entry and menus use the terminal's normal text input.
+    fn set_game_keys(&mut self, stdout: &mut io::Stdout, enable: bool) -> io::Result<()> {
+        if !self.enhanced || enable == self.game_keys {
+            return Ok(());
+        }
+        if enable {
             execute!(
                 stdout,
                 PushKeyboardEnhancementFlags(
                     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                         | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                        | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
+        } else {
+            execute!(stdout, PopKeyboardEnhancementFlags)?;
         }
-        Ok(Self { kb_enhanced })
+        self.game_keys = enable;
+        Ok(())
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let mut stdout = io::stdout();
-        if self.kb_enhanced {
+        if self.game_keys {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
         let _ = execute!(
@@ -69,6 +88,7 @@ impl Drop for TerminalGuard {
             SetBackgroundColor(Color::Reset),
             SetForegroundColor(Color::Reset),
             cursor::Show,
+            event::DisableFocusChange,
             event::DisableBracketedPaste,
             terminal::EnableLineWrap,
             terminal::LeaveAlternateScreen,
@@ -77,25 +97,32 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn calc_move_mask(keys: &HashSet<char>, chat_open: bool) -> u8 {
+type HeldKeys = HashMap<char, Instant>;
+
+fn expire_legacy_keys(keys: &mut HeldKeys, now: Instant) {
+    // Bridge adjacent repeats without keeping movement latched indefinitely.
+    keys.retain(|_, last| now.duration_since(*last) < Duration::from_millis(90));
+}
+
+fn calc_move_mask(keys: &HeldKeys, chat_open: bool) -> u8 {
     let mut move_mask = 0u8;
     if !chat_open {
-        if keys.contains(&'w') {
+        if keys.contains_key(&'w') {
             move_mask |= 0x01;
         }
-        if keys.contains(&'s') {
+        if keys.contains_key(&'s') {
             move_mask |= 0x02;
         }
-        if keys.contains(&'a') {
+        if keys.contains_key(&'a') {
             move_mask |= 0x04;
         }
-        if keys.contains(&'d') {
+        if keys.contains_key(&'d') {
             move_mask |= 0x08;
         }
-        if keys.contains(&' ') {
+        if keys.contains_key(&' ') {
             move_mask |= 0x10;
         }
-        if keys.contains(&'\'') {
+        if keys.contains_key(&'\'') {
             move_mask |= 0x20;
         }
     }
@@ -104,7 +131,7 @@ fn calc_move_mask(keys: &HashSet<char>, chat_open: bool) -> u8 {
 
 fn handle_key_event(
     event: &KeyEvent,
-    keys: &mut HashSet<char>,
+    keys: &mut HeldKeys,
     scene: &Scene,
     cam: &Camera,
     blk_idx: &mut usize,
@@ -154,13 +181,13 @@ fn handle_key_event(
                         return true;
                     }
                 }
-                _ => {
-                    keys.insert(c);
-                }
+                _ => {}
             }
         }
         if event.kind.is_release() {
             keys.remove(&c);
+        } else if "wasd hjkl'".contains(c) {
+            keys.insert(c, Instant::now());
         }
     }
     false
@@ -171,13 +198,14 @@ pub fn run(
     mut session: Option<ui::Session>,
 ) -> Result<(), Box<dyn Error>> {
     let tex_loader = TextureLoader::bundled();
-    let kb_enhanced = terminal::supports_keyboard_enhancement().unwrap_or(false);
-    let clear_keys = !kb_enhanced;
+    let kb_enhanced = std::env::var("VOXST_KEYBOARD").as_deref() != Ok("legacy")
+        && terminal::supports_keyboard_enhancement().unwrap_or(false);
 
     let mut stdout = io::stdout();
-    let _term_guard = TerminalGuard::enter(&mut stdout, kb_enhanced)?;
+    let mut term_guard = TerminalGuard::enter(&mut stdout, kb_enhanced)?;
 
     loop {
+        term_guard.set_game_keys(&mut stdout, false)?;
         let (net, path) = match session.take() {
             Some(s) => s,
             None => match ui::lobby(&mut stdout, &mut profile)? {
@@ -189,7 +217,7 @@ pub fn run(
             &mut profile,
             net,
             path.as_deref(),
-            clear_keys,
+            &mut term_guard,
             &tex_loader,
             &mut stdout,
         )? {
@@ -226,29 +254,39 @@ fn sky(width: usize, height: usize) -> Framebuffer {
     fb
 }
 
+fn viewport_aspect(width: usize, height: usize) -> f64 {
+    let pixels = terminal::window_size()
+        .ok()
+        .filter(|s| s.columns as usize == width && s.rows as usize == height)
+        .map(|s| (s.width, s.height));
+    game::camera::aspect_ratio(width, height, pixels)
+}
+
 fn play(
     profile: &mut profile::Profile,
     mut net: NetClient,
     current: Option<&std::path::Path>,
-    clear_keys: bool,
+    term_guard: &mut TerminalGuard,
     tex_loader: &TextureLoader,
     stdout: &mut io::Stdout,
 ) -> Result<Exit, Box<dyn Error>> {
     let (mut width, mut height) = ui::size()?;
     let mut background = sky(width, height);
     let mut fb = background.clone();
+    term_guard.set_game_keys(stdout, true)?;
     let mut cam = Camera {
         pos: DVec3::new(0.5, 2.0, 5.5),
         yaw: 0.0f64,
         pitch: 0.0f64,
         width,
         height,
+        aspect_ratio: viewport_aspect(width, height),
     };
     let mut target_pos = cam.pos;
     let mut has_initial_pos = false;
 
     let mut timer = Timer::new();
-    let mut keys = HashSet::new();
+    let mut keys = HeldKeys::new();
     let mut scene = Scene::new();
     let mut player_names: HashMap<usize, String> = HashMap::new();
     let mut blk_idx = 0;
@@ -261,18 +299,26 @@ fn play(
     'game_loop: loop {
         timer.update();
 
-        if clear_keys && !chat.open {
-            keys.clear();
+        if !term_guard.enhanced {
+            expire_legacy_keys(&mut keys, Instant::now());
         }
         while event::poll(Duration::ZERO)? {
             match event::read()? {
                 Event::Key(event) => {
+                    let mut event = event;
+                    if event.code == KeyCode::Char('/')
+                        && event.modifiers.contains(event::KeyModifiers::SHIFT)
+                        && !chat.open
+                    {
+                        event.code = KeyCode::Char('?');
+                    }
                     if !chat.open && event.kind.is_press() {
                         match event.code {
                             KeyCode::Esc => return Ok(Exit::Title),
                             KeyCode::Char('m' | 'M' | 'p' | 'P' | '?') | KeyCode::F(1) => {
                                 keys.clear();
                                 net.send_input(0, cam.yaw, cam.pitch);
+                                term_guard.set_game_keys(stdout, false)?;
                                 match event.code {
                                     KeyCode::Char('m' | 'M') => {
                                         if let Some((net, path)) =
@@ -288,6 +334,7 @@ fn play(
                                     }
                                     _ => ui::help(stdout)?,
                                 }
+                                term_guard.set_game_keys(stdout, true)?;
                                 timer.update();
                                 redraw = true;
                                 continue;
@@ -306,9 +353,11 @@ fn play(
                         &mut chat,
                     );
                     if !was_open && chat.open {
+                        term_guard.set_game_keys(stdout, false)?;
                         execute!(stdout, event::EnableBracketedPaste)?;
                     } else if was_open && !chat.open {
                         execute!(stdout, event::DisableBracketedPaste)?;
+                        term_guard.set_game_keys(stdout, true)?;
                     }
                     if quit {
                         break 'game_loop;
@@ -325,21 +374,22 @@ fn play(
             (width, height) = ui::size()?;
             cam.width = width;
             cam.height = height;
+            cam.aspect_ratio = viewport_aspect(width, height);
             background = sky(width, height);
             redraw = false;
         }
         if !chat.open {
             let rotate_speed = 90.0;
-            if keys.contains(&'h') {
+            if keys.contains_key(&'h') {
                 cam.yaw += timer.delta() * rotate_speed;
             }
-            if keys.contains(&'l') {
+            if keys.contains_key(&'l') {
                 cam.yaw -= timer.delta() * rotate_speed;
             }
-            if keys.contains(&'j') {
+            if keys.contains_key(&'j') {
                 cam.pitch -= timer.delta() * rotate_speed;
             }
-            if keys.contains(&'k') {
+            if keys.contains_key(&'k') {
                 cam.pitch += timer.delta() * rotate_speed;
             }
             cam.pitch = cam.pitch.clamp(-89.0, 89.0);
@@ -462,4 +512,14 @@ fn play(
         thread::sleep(Duration::from_millis(10));
     }
     Ok(Exit::Quit)
+}
+
+#[test]
+fn legacy_motion_expires_independently_of_frame_rate() {
+    let t = Instant::now();
+    let mut keys = HeldKeys::from([('w', t), ('d', t + Duration::from_millis(55))]);
+    expire_legacy_keys(&mut keys, t + Duration::from_millis(95));
+    assert_eq!(calc_move_mask(&keys, false), 8);
+    expire_legacy_keys(&mut keys, t + Duration::from_millis(150));
+    assert_eq!(calc_move_mask(&keys, false), 0);
 }
