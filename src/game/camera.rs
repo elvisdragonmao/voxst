@@ -32,6 +32,10 @@ impl Camera {
     }
 
     pub fn ray(&self, x: usize, y: usize) -> Ray {
+        self.ray_at(x as f64, y as f64)
+    }
+
+    pub fn ray_at(&self, x: f64, y: f64) -> Ray {
         let aspect_ratio = self.aspect_ratio;
 
         let focal_len = 1.0;
@@ -45,7 +49,7 @@ impl Camera {
         let pix_dv = viewport_v / self.height as f64;
         let pix_orig = DVec3::new(0.0, 0.0, -focal_len) - viewport_u / 2.0 - viewport_v / 2.0;
 
-        let ray_dir = pix_orig + x as f64 * pix_du + y as f64 * pix_dv;
+        let ray_dir = pix_orig + x * pix_du + y * pix_dv;
         let ray_dir = ray_dir.rotate_x(self.pitch.to_radians());
         let ray_dir = ray_dir.rotate_y(self.yaw.to_radians());
 
