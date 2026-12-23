@@ -9,10 +9,30 @@ Voxst 是在終端機裡玩的多人 3D 方塊遊戲。你可以在 Lua 生成�
 ```sh
 git clone https://github.com/elvisdragonmao/voxst.git
 cd voxst
-./run.sh
+cargo run --release
 ```
 
-第一次執行會下載依賴並編譯 release 版本。遊戲預設連到 `127.0.0.1:46000`。如果本機沒有伺服器，遊戲會自動啟動一個，按 **Q** 離開時也會一併關閉。要讓其他玩家在你離開後繼續玩，請使用下方的獨立伺服器。
+已經建置過的話，在專案根目錄直接執行一行就能開啟主選單。
+
+```sh
+./target/release/voxst
+```
+
+遊戲把材質、五種地形與本機伺服器都打包在 `voxst`。可以只帶這個執行檔到同平台、同架構的電腦，在有寫入權限的目錄執行 `./voxst`。存檔與玩家設定保存在**啟動時的工作目錄**下的 `world/saves/`。要沿用舊進度，請固定從同一個目錄啟動。
+
+## 主選單
+
+用 ↑ ↓ 選擇，Enter 確認，Esc 返回。調整終端機視窗大小時，選單與遊戲會自動重排。
+
+| 選項 | 功能 |
+| --- | --- |
+| Local worlds | 選擇現有存檔或按 N 建立新世界，使用獨立的本機連接埠 |
+| Multiplayer | 輸入 IPv4，例如 `192.168.1.20` 或 `192.168.1.20:46000` |
+| Player | 直接輸入名字取代舊名，← → 選擇顏色，Enter 儲存 |
+| Controls | 查看按鍵，畫面較小時可上下捲動 |
+| Quit | 離開程式 |
+
+角色高兩格。選 Auto 會優先分配尚未使用的顏色，玩家離開後可重用。八色都有人使用時優先分配人數最少的顏色。也可手動選擇同色。姓名與偏好儲存在 `world/saves/.profile`。多人遊戲要同步改名、配色，請使用新版伺服器。
 
 ## 操作
 
@@ -22,37 +42,41 @@ cd voxst
 | 空白鍵 / 單引號 `'` | 上升、下降 |
 | H / L | 向左、向右看 |
 | J / K | 向下、向上看 |
+| 1 至 4 | 直接選擇泥土、草地、原木、木板 |
 | - / = | 切換上一種、下一種方塊 |
 | C / X | 在瞄準的表面放置方塊、拆除瞄準的方塊 |
 | M | 開啟地圖選單，按 N 新增地圖 |
-| T | 開啟聊天，Enter 送出，Esc 取消 |
+| T | 開啟聊天與歷史，Enter 送出，Esc 取消 |
+| ↑ ↓ / Page Up、Page Down | 聊天時逐行或分頁捲動 |
+| P | 編輯姓名與角色顏色 |
+| ? / F1 | 顯示操作說明 |
+| Esc | 遊戲中離開當前世界，回主選單 |
 | Q | 離開遊戲 |
 
-## 建置與執行
+聊天訊息在畫面上顯示 8 秒，按 T 可回看本次連線最近 200 筆訊息與進出通知。每則最多 256 個字元，可輸入中文、貼上文字。切換世界或離開連線會清除對話。
+
+## 建置與直接連線
 
 ```sh
-./build.sh
-./run.sh --name Em
-./run.sh --help
-./run.sh server --help
+cargo build --release --locked --bins
+./target/release/voxst --help
+./target/release/server --help
 ```
 
-`./build.sh` 使用 `cargo build --locked --release --bins`，預設在 `target/release/` 產生遊戲 `voxst`、獨立伺服器 `server` 和材質轉換工具 `texture`。只想玩遊戲時可跳過建置步驟，直接執行 `./run.sh` 或 `cargo run --release`。
-
-兩支腳本都會切換到專案根目錄，傳入的相對路徑也以此為準。直接執行二進位檔時，請從專案根目錄啟動，讓遊戲能讀到 `assets/textures/` 和 `world/`。
+建置會在 `target/release/` 產生遊戲 `voxst`、獨立伺服器 `server` 和材質轉換工具 `texture`。傳入遊戲參數會略過主選單，直接加入指定伺服器。命令列指定 localhost 且沒有伺服器時會自動開房。原本的 `build.sh`、`run.sh` 仍可使用。
 
 ## 多人連線
 
 在主機上執行以下指令，讓同一個區域網路的玩家加入。伺服器會監聽所有 IPv4 介面，請只在可信任的網路使用。只想在本機測試時，將 `0.0.0.0` 改成 `127.0.0.1`。
 
 ```sh
-./run.sh server --listen 0.0.0.0 --port 46000 --world world/saves/home.lua
+./target/release/server --listen 0.0.0.0 --port 46000 --world world/saves/home.lua
 ```
 
-其他玩家將範例 IP 換成主機的區網 IPv4 位址。主機上的玩家可以另開終端機執行 `./run.sh --name Alex`。
+其他玩家將範例 IP 換成主機的區網 IPv4 位址。主機上的玩家可以另開終端機執行 `./target/release/voxst --name Alex`。
 
 ```sh
-./run.sh --server 192.168.1.20 --port 46000 --name Sam
+./target/release/voxst --server 192.168.1.20 --port 46000 --name Sam
 ```
 
 玩家名稱請避免空格，最多保留 24 個字元。TCP 負責登入、聊天、方塊和位置同步，UDP 傳送移動與視角。兩者使用同一個連接埠。按 Ctrl+C 停止獨立伺服器。
@@ -75,13 +99,13 @@ cd voxst
 
 ### 存檔與備份
 
-`world/*.lua` 是地形範例。第一次啟動本機遊戲會建立 `world/saves/home.lua`，之後預設載入這份進度。其他世界可按 M 切換。玩家操作只會追加到對應存檔，整個 `world/saves/` 都由 Git 忽略。備份時複製這個資料夾即可。要匯入舊版進度，請先關閉舊伺服器，將原本的 `world.lua` 複製為 `world/saves/legacy.lua`，再按 M 選取。只載入可信任的 Lua 檔案。
+`world/*.lua` 是地形範例。第一次開啟本機清單會建立 `world/saves/home.lua`，之後可從清單選取這份進度。其他世界可按 M 切換。玩家操作只會追加到對應存檔，整個 `world/saves/` 都由 Git 忽略。備份時複製這個資料夾即可。要匯入舊版進度，請先關閉舊伺服器，將原本的 `world.lua` 複製為 `world/saves/legacy.lua`，再按 M 選取。只載入可信任的 Lua 檔案。
 
 也可以直接指定存檔或範例。指定範例時會使用 `world/saves/` 下同名的副本。其他自訂路徑會直接作為可寫存檔，若不存在則生成平原。每個存檔同時只能由一個新版伺服器開啟。
 
 ```sh
-./run.sh --world world/sky.lua --port 46100
-./run.sh --world world/saves/demo.lua --port 46101
+./target/release/voxst --world world/sky.lua --port 46100
+./target/release/voxst --world world/saves/demo.lua --port 46101
 ```
 
 ### 多房間
@@ -89,16 +113,16 @@ cd voxst
 `--world` 只在啟動新伺服器時生效。每個房間應使用不同的存檔。以下指令會在本機啟動三間房，連接埠為 46000 到 46002，存檔分別為 `world/saves/room0.lua` 到 `world/saves/room2.lua`。
 
 ```sh
-./build.sh
+cargo build --release --locked --bins
 ./rooms.sh ./target/release/server 3 46000 127.0.0.1 ./world/saves
 ```
 
-另開終端機執行 `./run.sh --port 46001` 加入第二間房。回到啟動房間的終端機按 Ctrl+C 可一起關閉。
+另開終端機執行 `./target/release/voxst --port 46001` 加入第二間房。回到啟動房間的終端機按 Ctrl+C 可一起關閉。
 
 ## 常見問題
 
 - **出現 interactive terminal 或 Device not configured**　請在 Terminal、iTerm2 或 VS Code 整合終端機執行，避免使用只顯示輸出的面板或將遊戲畫面導向檔案。
 - **看得到畫面但無法移動**　確認主機的 UDP 連接埠可達。若按住按鍵時移動斷續，請試用支援鍵盤按下和放開事件的終端機。
-- **連到錯的地圖**　檢查同一連接埠是否已有伺服器，或改用 `./run.sh --port 46101` 啟動另一個本機世界。
+- **連到錯的地圖**　檢查同一連接埠是否已有伺服器，或改用 `./target/release/voxst --port 46101` 啟動另一個本機世界。
 
 目前執行的伺服器實作在 [src/server.rs](src/server.rs)。根目錄的 `server.c` 和 `slides/` 保留早期實作與簡報，建置腳本不會用到它們。

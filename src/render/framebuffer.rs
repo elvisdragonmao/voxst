@@ -12,6 +12,7 @@ struct Pixel {
     bg_color: Color,
 }
 
+#[derive(Clone)]
 pub struct Framebuffer {
     width: usize,
     height: usize,
@@ -63,25 +64,57 @@ impl Framebuffer {
         self.pixels[idx].bg_color = color;
     }
 
-    pub fn present(&self, stdout: &mut impl Write) -> io::Result<()> {
-        queue!(stdout, MoveTo(0, 0))?;
-
-        for (y, line) in self.pixels.chunks_exact(self.width).enumerate() {
-            for pixel in line {
-                queue!(
-                    stdout,
-                    SetBackgroundColor(pixel.bg_color),
-                    SetForegroundColor(pixel.fg_color),
-                    Print(pixel.glyph)
-                )?;
+    pub fn text(&mut self, mut x: usize, y: usize, text: &str, color: Color) {
+        if y >= self.height {
+            return;
+        }
+        for c in text.chars() {
+            let n = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+            if n == 0 {
+                continue;
             }
+            if x + n > self.width {
+                break;
+            }
+            self.write(x, y, c, color);
+            if n == 2 {
+                self.write(x + 1, y, '\0', color);
+            }
+            x += n;
+        }
+    }
 
-            if y < self.height - 1 {
-                queue!(stdout, Print("\r\n"))?;
+    pub fn stripe(&mut self, x: usize, y: usize, n: usize, bg: Color) {
+        if y >= self.height {
+            return;
+        }
+        for i in x..(x + n).min(self.width) {
+            self.write_bg(i, y, bg);
+            self.write(i, y, ' ', Color::Reset);
+        }
+    }
+
+    pub fn present(&self, stdout: &mut impl Write) -> io::Result<()> {
+        let mut buf = Vec::with_capacity(self.pixels.len() * 8);
+        let (mut fg, mut bg) = (None, None);
+        for (y, line) in self.pixels.chunks_exact(self.width).enumerate() {
+            queue!(buf, MoveTo(0, y as u16))?;
+            for pixel in line {
+                if pixel.glyph == '\0' {
+                    continue;
+                }
+                if bg != Some(pixel.bg_color) {
+                    queue!(buf, SetBackgroundColor(pixel.bg_color))?;
+                    bg = Some(pixel.bg_color);
+                }
+                if pixel.glyph != ' ' && fg != Some(pixel.fg_color) {
+                    queue!(buf, SetForegroundColor(pixel.fg_color))?;
+                    fg = Some(pixel.fg_color);
+                }
+                queue!(buf, Print(pixel.glyph))?;
             }
         }
-
-        stdout.flush()?;
-        Ok(())
+        stdout.write_all(&buf)?;
+        stdout.flush()
     }
 }

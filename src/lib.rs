@@ -1,8 +1,8 @@
 use crossterm::{
     cursor,
     event::{
-        self, Event, KeyCode, KeyEvent, KeyModifiers, KeyboardEnhancementFlags,
-        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        self, Event, KeyCode, KeyEvent, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
     },
     execute,
     style::{Color, SetBackgroundColor, SetForegroundColor},
@@ -10,17 +10,20 @@ use crossterm::{
 };
 use glam::{DVec3, IVec3};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     error::Error,
     io, thread,
     time::{Duration, Instant},
 };
 
+mod chat;
 pub mod core;
 pub mod game;
 pub mod net;
+pub mod profile;
 pub mod render;
 pub mod server;
+mod ui;
 pub mod world;
 mod world_menu;
 
@@ -29,10 +32,6 @@ use game::{Camera, Player, Scene, TextureLoader, block::NUM_BLOCKS};
 use net::{NetClient, NetMsg};
 use render::Framebuffer;
 
-const CHAT_TTL: Duration = Duration::from_secs(8);
-const CHAT_FADE: Duration = Duration::from_secs(2);
-const CHAT_MAX_LINES: usize = 8;
-
 struct TerminalGuard {
     kb_enhanced: bool,
 }
@@ -40,12 +39,17 @@ struct TerminalGuard {
 impl TerminalGuard {
     fn enter(stdout: &mut io::Stdout, kb_enhanced: bool) -> io::Result<Self> {
         terminal::enable_raw_mode()?;
-        execute!(stdout, cursor::Hide)?;
+        execute!(
+            stdout,
+            terminal::EnterAlternateScreen,
+            terminal::DisableLineWrap,
+            cursor::Hide
+        )?;
         if kb_enhanced {
             execute!(
                 stdout,
                 PushKeyboardEnhancementFlags(
-                    KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+                    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                         | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
                 )
             )?;
@@ -65,15 +69,11 @@ impl Drop for TerminalGuard {
             SetBackgroundColor(Color::Reset),
             SetForegroundColor(Color::Reset),
             cursor::Show,
+            event::DisableBracketedPaste,
+            terminal::EnableLineWrap,
+            terminal::LeaveAlternateScreen,
         );
         let _ = terminal::disable_raw_mode();
-    }
-}
-
-fn push_chat(chat_log: &mut VecDeque<(String, Instant)>, msg: String) {
-    chat_log.push_back((msg, Instant::now()));
-    while chat_log.len() > CHAT_MAX_LINES {
-        chat_log.pop_front();
     }
 }
 
@@ -109,50 +109,21 @@ fn handle_key_event(
     cam: &Camera,
     blk_idx: &mut usize,
     net: &mut NetClient,
-    chat_open: &mut bool,
-    chat_input: &mut String,
+    chat: &mut chat::Chat,
 ) -> bool {
-    if *chat_open {
-        if event.kind.is_press() {
-            match event.code {
-                KeyCode::Esc => {
-                    *chat_open = false;
-                    chat_input.clear();
-                }
-                KeyCode::Enter => {
-                    let msg = chat_input.trim();
-                    if !msg.is_empty() && !net.send_chat(msg) {
-                        return true;
-                    }
-                    *chat_open = false;
-                    chat_input.clear();
-                }
-                KeyCode::Backspace => {
-                    chat_input.pop();
-                }
-                KeyCode::Char(c) if chat_input.len() < 120 => {
-                    let ch = if event.modifiers.contains(KeyModifiers::SHIFT) {
-                        c.to_ascii_uppercase()
-                    } else {
-                        c
-                    };
-                    chat_input.push(ch);
-                }
-                _ => {}
-            }
-        }
+    if chat.open {
+        chat.key(*event, net);
         return false;
     }
-
     if let Some(c) = event.code.as_char().map(|c| c.to_ascii_lowercase()) {
         if event.kind.is_press() {
             match c {
                 'q' => return true,
                 't' => {
-                    *chat_open = true;
-                    chat_input.clear();
+                    chat.start();
                     keys.clear();
                 }
+                '1'..='4' => *blk_idx = (c as u8 - b'1') as usize,
                 '=' => *blk_idx = (*blk_idx + 1) % NUM_BLOCKS,
                 '-' => {
                     *blk_idx = if *blk_idx == 0 {
@@ -196,62 +167,50 @@ fn handle_key_event(
 }
 
 pub fn run(
-    width: usize,
-    height: usize,
-    server_ip: &str,
-    port: u16,
-    name: &str,
-    listen_ip: Option<&str>,
-    world: &str,
+    mut profile: profile::Profile,
+    mut session: Option<ui::Session>,
 ) -> Result<(), Box<dyn Error>> {
-    let mut tex_loader = TextureLoader::new();
-    tex_loader.load("assets/textures")?;
-
-    let net = NetClient::connect(server_ip, port, name, listen_ip, world)?;
+    let tex_loader = TextureLoader::bundled();
     let kb_enhanced = terminal::supports_keyboard_enhancement().unwrap_or(false);
     let clear_keys = !kb_enhanced;
 
     let mut stdout = io::stdout();
     let _term_guard = TerminalGuard::enter(&mut stdout, kb_enhanced)?;
 
-    let mut current = net
-        .owns_server()
-        .then(|| world::prepare(world.as_ref()))
-        .transpose()?;
-    let mut session = net;
     loop {
-        let Some((next, path)) = play(
-            width,
-            height,
-            name,
-            session,
-            current.as_deref(),
+        let (net, path) = match session.take() {
+            Some(s) => s,
+            None => match ui::lobby(&mut stdout, &mut profile)? {
+                Some(s) => s,
+                None => return Ok(()),
+            },
+        };
+        match play(
+            &mut profile,
+            net,
+            path.as_deref(),
             clear_keys,
             &tex_loader,
             &mut stdout,
-        )?
-        else {
-            return Ok(());
-        };
-        session = next;
-        current = Some(path);
+        )? {
+            Exit::Quit => return Ok(()),
+            Exit::Title => {}
+            Exit::Switch(next) => session = Some(next),
+        }
     }
 }
 
-fn play(
-    width: usize,
-    height: usize,
-    name: &str,
-    mut net: NetClient,
-    current: Option<&std::path::Path>,
-    clear_keys: bool,
-    tex_loader: &TextureLoader,
-    stdout: &mut io::Stdout,
-) -> Result<Option<(NetClient, std::path::PathBuf)>, Box<dyn Error>> {
+enum Exit {
+    Quit,
+    Title,
+    Switch(ui::Session),
+}
+
+fn sky(width: usize, height: usize) -> Framebuffer {
     let mut fb = Framebuffer::new(width, height);
     for y in 0..fb.height() {
         for x in 0..fb.width() {
-            let alpha = y as f64 / (fb.height() - 1) as f64;
+            let alpha = y as f64 / (fb.height() - 1).max(1) as f64;
             fb.write_bg(
                 x,
                 y,
@@ -264,6 +223,20 @@ fn play(
         }
     }
 
+    fb
+}
+
+fn play(
+    profile: &mut profile::Profile,
+    mut net: NetClient,
+    current: Option<&std::path::Path>,
+    clear_keys: bool,
+    tex_loader: &TextureLoader,
+    stdout: &mut io::Stdout,
+) -> Result<Exit, Box<dyn Error>> {
+    let (mut width, mut height) = ui::size()?;
+    let mut background = sky(width, height);
+    let mut fb = background.clone();
     let mut cam = Camera {
         pos: DVec3::new(0.5, 2.0, 5.5),
         yaw: 0.0f64,
@@ -279,34 +252,50 @@ fn play(
     let mut scene = Scene::new();
     let mut player_names: HashMap<usize, String> = HashMap::new();
     let mut blk_idx = 0;
-    let mut chat_open = false;
-    let mut chat_input = String::new();
-    let mut chat_log: VecDeque<(String, Instant)> = VecDeque::new();
+    let mut chat = chat::Chat::default();
+    let mut colors = HashMap::new();
+    let mut redraw = false;
     let mut last_input = Instant::now();
     let mut last_mask = 0u8;
 
     'game_loop: loop {
         timer.update();
 
-        if clear_keys && !chat_open {
+        if clear_keys && !chat.open {
             keys.clear();
         }
         while event::poll(Duration::ZERO)? {
             match event::read()? {
                 Event::Key(event) => {
-                    if !chat_open
-                        && event.kind.is_press()
-                        && matches!(event.code, KeyCode::Char('m' | 'M'))
-                    {
-                        keys.clear();
-                        net.send_input(0, cam.yaw, cam.pitch);
-                        if let Some(next) = world_menu::open(stdout, width, height, name, current)?
-                        {
-                            return Ok(Some(next));
+                    if !chat.open && event.kind.is_press() {
+                        match event.code {
+                            KeyCode::Esc => return Ok(Exit::Title),
+                            KeyCode::Char('m' | 'M' | 'p' | 'P' | '?') | KeyCode::F(1) => {
+                                keys.clear();
+                                net.send_input(0, cam.yaw, cam.pitch);
+                                match event.code {
+                                    KeyCode::Char('m' | 'M') => {
+                                        if let Some((net, path)) =
+                                            world_menu::open(stdout, profile, current)?
+                                        {
+                                            return Ok(Exit::Switch((net, Some(path))));
+                                        }
+                                    }
+                                    KeyCode::Char('p' | 'P') => {
+                                        if ui::edit(stdout, profile)? {
+                                            net.profile(profile)?;
+                                        }
+                                    }
+                                    _ => ui::help(stdout)?,
+                                }
+                                timer.update();
+                                redraw = true;
+                                continue;
+                            }
+                            _ => {}
                         }
-                        timer.update();
-                        continue;
                     }
+                    let was_open = chat.open;
                     let quit = handle_key_event(
                         &event,
                         &mut keys,
@@ -314,19 +303,32 @@ fn play(
                         &cam,
                         &mut blk_idx,
                         &mut net,
-                        &mut chat_open,
-                        &mut chat_input,
+                        &mut chat,
                     );
+                    if !was_open && chat.open {
+                        execute!(stdout, event::EnableBracketedPaste)?;
+                    } else if was_open && !chat.open {
+                        execute!(stdout, event::DisableBracketedPaste)?;
+                    }
                     if quit {
                         break 'game_loop;
                     }
                 }
+                Event::Resize(..) => redraw = true,
+                Event::Paste(text) if chat.open => chat.insert(&text),
                 Event::FocusLost => keys.clear(),
                 _ => {}
             }
         }
 
-        if !chat_open {
+        if redraw {
+            (width, height) = ui::size()?;
+            cam.width = width;
+            cam.height = height;
+            background = sky(width, height);
+            redraw = false;
+        }
+        if !chat.open {
             let rotate_speed = 90.0;
             if keys.contains(&'h') {
                 cam.yaw += timer.delta() * rotate_speed;
@@ -343,7 +345,7 @@ fn play(
             cam.pitch = cam.pitch.clamp(-89.0, 89.0);
         }
 
-        let move_mask = calc_move_mask(&keys, chat_open);
+        let move_mask = calc_move_mask(&keys, chat.open);
         if move_mask != last_mask || last_input.elapsed() >= Duration::from_millis(20) {
             net.send_input(move_mask, cam.yaw, cam.pitch);
             last_mask = move_mask;
@@ -353,9 +355,10 @@ fn play(
         while let Ok(msg) = net.try_recv() {
             match msg {
                 NetMsg::Welcome(_, _) => {}
-                NetMsg::Join(id, player_name) => {
-                    if Some(id) != net.my_id() {
-                        push_chat(&mut chat_log, format!("* {} joined", player_name));
+                NetMsg::Join(id, player_name, color) => {
+                    colors.insert(id, color);
+                    if Some(id) != net.my_id() && !player_names.contains_key(&(id as usize)) {
+                        chat.push(format!("* {} joined", player_name));
                     }
                     player_names.insert(id as usize, player_name);
                 }
@@ -377,17 +380,21 @@ fn play(
                         }
                     } else {
                         let ipos = (pos * 1000.0).round().as_ivec3();
-                        scene.update_player(id as usize, Player::new(id as usize, ipos));
+                        scene.update_player(
+                            id as usize,
+                            Player::new(id as usize, ipos, *colors.get(&id).unwrap_or(&0)),
+                        );
                     }
                 }
                 NetMsg::Leave(id) => {
                     scene.remove_player(id as usize);
+                    colors.remove(&id);
                     if let Some(player_name) = player_names.remove(&(id as usize)) {
-                        push_chat(&mut chat_log, format!("* {} left", player_name));
+                        chat.push(format!("* {} left", player_name));
                     }
                 }
                 NetMsg::Chat(name, text) => {
-                    push_chat(&mut chat_log, format!("[{}] {}", name, text));
+                    chat.push(format!("[{}] {}", name, text));
                 }
                 NetMsg::Disconnected => {
                     return Err("Lost connection to the game server".into());
@@ -399,81 +406,60 @@ fn play(
             cam.pos = cam.pos.lerp(target_pos, (timer.delta() * 20.0).min(1.0));
         }
 
-        while let Some((_, ts)) = chat_log.front() {
-            if ts.elapsed() >= CHAT_TTL {
-                chat_log.pop_front();
-            } else {
-                break;
-            }
-        }
-
-        let dbg_msg = format!(
-            "x = {:.2}, y = {:.2}, z = {:.2}, yaw = {:.2}, pitch = {:.2}, blk_idx = {blk_idx}",
-            cam.pos.x, cam.pos.y, cam.pos.z, cam.yaw, cam.pitch
-        );
-
-        fb.clear();
+        fb.clone_from(&background);
         render::render_scene(&mut fb, &scene, tex_loader.textures(), &cam, &player_names);
-        for (i, c) in dbg_msg.chars().enumerate() {
-            if i < width {
-                fb.write(i, 0, c, Color::White);
-            }
+        fb.write(width / 2, height / 2, '+', ui::LIGHT);
+        let label = current
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .unwrap_or("Online");
+        fb.stripe(0, 0, width, ui::INK);
+        let own = net
+            .my_id()
+            .and_then(|id| colors.get(&id))
+            .copied()
+            .unwrap_or(profile.color);
+        fb.text(
+            1,
+            0,
+            &format!(
+                "{}  /  {label}    {:.0}  {:.0}  {:.0}",
+                profile.name, cam.pos.x, cam.pos.y, cam.pos.z
+            ),
+            profile::swatch(own),
+        );
+        if width >= 65
+            && width
+                > 48 + unicode_width::UnicodeWidthStr::width(label)
+                    + unicode_width::UnicodeWidthStr::width(profile.name.as_str())
+        {
+            fb.text(width - 27, 0, "T Chat   M Worlds   ? Help", ui::MUTED);
         }
-
-        let base_row = height.saturating_sub(2);
-        for (idx, (line, ts)) in chat_log.iter().rev().enumerate() {
-            if base_row <= idx {
-                break;
-            }
-            let row = base_row - idx;
-            let color = if chat_open {
-                Color::White
-            } else {
-                let age = ts.elapsed();
-                let fade_start = CHAT_TTL.saturating_sub(CHAT_FADE);
-                let alpha = if age <= fade_start {
-                    1.0
+        fb.stripe(0, height - 1, width, ui::INK);
+        if !chat.open {
+            let items = ["Dirt", "Grass", "Log", "Planks"];
+            let mut x = width.saturating_sub(40) / 2;
+            for (i, label) in items.iter().enumerate() {
+                let item = if width < 39 {
+                    format!(" {} ", i + 1)
                 } else {
-                    (CHAT_TTL.saturating_sub(age).as_secs_f64() / CHAT_FADE.as_secs_f64())
-                        .clamp(0.0, 1.0)
+                    format!(" {} {label} ", i + 1)
                 };
-                let v = (255.0 * alpha).round() as u8;
-                Color::Rgb { r: v, g: v, b: v }
-            };
-            for (i, c) in line.chars().enumerate() {
-                if i < width {
-                    fb.write(i, row, c, color);
+                if i == blk_idx {
+                    fb.stripe(x, height - 1, item.len(), ui::ACCENT);
                 }
+                fb.text(
+                    x,
+                    height - 1,
+                    &item,
+                    if i == blk_idx { ui::INK } else { ui::LIGHT },
+                );
+                x += item.len() + 1;
             }
         }
-
-        if chat_open && height > 0 {
-            let prompt = format!("> {}", chat_input);
-            for (i, c) in prompt.chars().enumerate() {
-                if i < width {
-                    fb.write(i, height - 1, c, Color::Yellow);
-                }
-            }
-        }
-
-        fb.write(width / 2, height / 2, '+', Color::White);
-        if !chat_open && height > 1 {
-            let label = current
-                .and_then(|p| p.file_stem())
-                .and_then(|s| s.to_str())
-                .unwrap_or("Online");
-            for (x, c) in format!("[M] Worlds  /  {label}")
-                .chars()
-                .take(width)
-                .enumerate()
-            {
-                fb.write(x, height - 1, c, Color::Cyan);
-            }
-        }
+        chat.draw(&mut fb);
         fb.present(stdout)?;
-
         thread::sleep(Duration::from_millis(10));
     }
-
-    Ok(None)
+    Ok(Exit::Quit)
 }

@@ -10,6 +10,10 @@ pub struct Texture {
 impl Texture {
     pub fn load<P: AsRef<Path>>(path: P) -> io::Result<Texture> {
         let bytes = fs::read(path)?;
+        Ok(Self::decode(&bytes))
+    }
+
+    pub fn decode(bytes: &[u8]) -> Self {
         let width = 16;
         let height = 16;
         let mut texels = Vec::new();
@@ -22,11 +26,11 @@ impl Texture {
             texels.push((glyph, (r, g, b)));
         }
 
-        Ok(Self {
+        Self {
             width,
             height,
             texels,
-        })
+        }
     }
 
     pub fn read(&self, x: usize, y: usize) -> (char, (u8, u8, u8)) {

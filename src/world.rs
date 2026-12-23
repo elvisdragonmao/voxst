@@ -24,10 +24,17 @@ pub fn create(dir: &Path, name: &str, terrain: &str) -> io::Result<PathBuf> {
         return Err(io::Error::other("Use 1-32 letters, numbers, - or _"));
     }
     let path = dir.join(format!("{name}.lua"));
-    let data = fs::read(format!("world/{terrain}.lua"))?;
+    let data: &[u8] = match terrain {
+        "cabin" => include_bytes!("../world/cabin.lua"),
+        "canyon" => include_bytes!("../world/canyon.lua"),
+        "crater" => include_bytes!("../world/crater.lua"),
+        "flat" => include_bytes!("../world/flat.lua"),
+        "sky" => include_bytes!("../world/sky.lua"),
+        _ => return Err(io::Error::other("Unknown terrain")),
+    };
     fs::create_dir_all(dir)?;
     let mut file = File::create_new(&path)?;
-    if let Err(e) = file.write_all(&data) {
+    if let Err(e) = file.write_all(data) {
         drop(file);
         let _ = fs::remove_file(&path);
         return Err(e);
