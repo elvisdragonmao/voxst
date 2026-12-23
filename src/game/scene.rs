@@ -82,6 +82,10 @@ impl Scene {
         self.blocks.iter().map(|(&pos, &idx)| Block::new(idx, pos))
     }
 
+    pub fn get(&self, pos: IVec3) -> Option<Block> {
+        self.blocks.get(&pos).map(|&idx| Block::new(idx, pos))
+    }
+
     pub fn exists(&self, pos: IVec3) -> bool {
         self.blocks.contains_key(&pos)
     }
